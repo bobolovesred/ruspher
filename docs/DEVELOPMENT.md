@@ -16,7 +16,8 @@ swift build
 
 1. Обновите `CFBundleShortVersionString` и `CFBundleVersion`.
 2. При необходимости отредактируйте `docs/RELEASE_NOTES.md` (плейсхолдеры `{{VERSION}}`, `{{DMG}}`, `{{SHA256}}`, `{{CHANGELOG}}`).
-3. Запустите `./scripts/release.sh`.
+3. Закоммитьте и запушьте изменения.
+4. Запустите `./scripts/release.sh`.
 
 Скрипт собирает `.app`/`.dmg`, считает SHA-256, ставит тег `v<version>`, пушит его и создаёт GitHub Release с DMG и checksum. `--dry-run` собирает всё, но ничего не публикует.
 
