@@ -1,0 +1,66 @@
+# Development
+
+## Build
+
+```bash
+swift build
+./build_app.sh
+./make_dmg.sh
+```
+
+`dist/Ruspher.app` — приложение, `dist/Ruspher.dmg` — установочный образ. Модель в репозиторий не входит: при первом запуске она скачивается в `~/Library/Application Support/Ruspher/models/gigaam-v4-e2e-rnnt-Q8_0.gguf`.
+
+## CLI
+
+```bash
+# Распознать WAV (16 kHz mono)
+.build/debug/Ruspher --transcribe /tmp/test.wav
+
+# Параметры модели и лимиты сессии
+.build/debug/Ruspher --model-info
+
+# Один кадр Metal-сферы в PNG
+dist/Ruspher.app/Contents/MacOS/Ruspher --snapshot /tmp/orb.png recording 3 0.35
+
+# Превью интерфейса
+dist/Ruspher.app/Contents/MacOS/Ruspher --preview recording
+dist/Ruspher.app/Contents/MacOS/Ruspher --preview transcribing
+dist/Ruspher.app/Contents/MacOS/Ruspher --preview settings
+dist/Ruspher.app/Contents/MacOS/Ruspher --preview onboarding
+
+# Проверка вставки и Accessibility (сначала сфокусируйте поле)
+dist/Ruspher.app/Contents/MacOS/Ruspher --insert "test"
+dist/Ruspher.app/Contents/MacOS/Ruspher --ax-dump
+```
+
+## Вставка текста
+
+`TextInserter` работает в таком порядке:
+
+1. Находит focused AX-элемент: системный, затем focused-элемент приложения (нужно для Qt/Telegram).
+2. Если `AXSelectedText` settable — вставляет туда.
+3. Иначе, если `AXValue` settable — вставляет в значение по текущему selection и перечитывает поле.
+4. Иначе — clipboard + синтетический `⌘V`. Если включён Secure Input, текст остаётся в буфере.
+
+`--ax-dump` печатает роль поля, размеры и флаги `settable`, но не сам текст.
+
+## Metal-рендерер
+
+- `Sources/Ruspher/Metal/CrystalRenderer.swift` — проходы, uniform-структуры, симуляция.
+- `Sources/Ruspher/Metal/CrystalSimulation.swift` — детерминированные данные пыли/пучков и палитра.
+- `Resources/Shaders/Crystal.metal` — field, dust, composite; компилируется в runtime через `makeLibrary(source:)`.
+- Сцена: 256×256 `RGBA16F`, 4200 point-спрайтов, 60 fps только пока оверлей активен.
+- Интерактивный `stir`-проход не портирован: приложение работало с `interactive: false`.
+
+## Диагностика
+
+Лог: `~/Library/Logs/Ruspher.log`. Распознанный текст в лог не пишется.
+
+История: `~/Library/Application Support/Ruspher/history.json`.
+
+Если Accessibility «залип»:
+
+```bash
+tccutil reset Accessibility dev.ruspher.Ruspher
+open dist/Ruspher.app
+```
