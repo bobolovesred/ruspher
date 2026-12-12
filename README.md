@@ -54,7 +54,7 @@ swift build
 .build/debug/Ruspher
 ```
 
-CLI-диагностика, превью и детали Metal-рендерера: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Релиз одной командой: `./scripts/release.sh` — см. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Лицензии
 

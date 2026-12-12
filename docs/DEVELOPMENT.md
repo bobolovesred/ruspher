@@ -10,6 +10,16 @@ swift build
 
 `dist/Ruspher.app` — приложение, `dist/Ruspher.dmg` — установочный образ. Модель в репозиторий не входит: при первом запуске она скачивается в `~/Library/Application Support/Ruspher/models/gigaam-v4-e2e-rnnt-Q8_0.gguf`.
 
+## Release
+
+Версия берётся из `Resources/Info.plist`.
+
+1. Обновите `CFBundleShortVersionString` и `CFBundleVersion`.
+2. При необходимости отредактируйте `docs/RELEASE_NOTES.md` (плейсхолдеры `{{VERSION}}`, `{{DMG}}`, `{{SHA256}}`, `{{CHANGELOG}}`).
+3. Запустите `./scripts/release.sh`.
+
+Скрипт собирает `.app`/`.dmg`, считает SHA-256, ставит тег `v<version>`, пушит его и создаёт GitHub Release с DMG и checksum. `--dry-run` собирает всё, но ничего не публикует.
+
 ## CLI
 
 ```bash
