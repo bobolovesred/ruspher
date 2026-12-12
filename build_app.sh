@@ -1,0 +1,74 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+
+CONFIG="${1:-release}"
+APP_NAME="Ruspher"
+APP="dist/${APP_NAME}.app"
+
+echo "==> swift build -c ${CONFIG}"
+swift build -c "${CONFIG}"
+
+BIN_DIR="$(swift build -c "${CONFIG}" --show-bin-path)"
+BIN="${BIN_DIR}/${APP_NAME}"
+
+if [[ ! -f "${BIN}" ]]; then
+  echo "Binary not found at ${BIN}" >&2
+  exit 1
+fi
+
+echo "==> assembling ${APP}"
+rm -rf "${APP}"
+mkdir -p "${APP}/Contents/MacOS"
+mkdir -p "${APP}/Contents/Resources"
+mkdir -p "${APP}/Contents/Frameworks"
+
+cp "${BIN}" "${APP}/Contents/MacOS/${APP_NAME}"
+cp Resources/Info.plist "${APP}/Contents/Info.plist"
+
+if [[ -f Resources/AppIcon.icns ]]; then
+  cp Resources/AppIcon.icns "${APP}/Contents/Resources/AppIcon.icns"
+fi
+
+if [[ -d Resources/Shaders ]]; then
+  echo "==> bundling Metal shaders"
+  rm -rf "${APP}/Contents/Resources/Shaders"
+  ditto Resources/Shaders "${APP}/Contents/Resources/Shaders"
+fi
+
+if [[ -d Resources/ThirdParty ]]; then
+  echo "==> bundling third-party licenses"
+  rm -rf "${APP}/Contents/Resources/ThirdParty"
+  ditto Resources/ThirdParty "${APP}/Contents/Resources/ThirdParty"
+fi
+
+# transcribe.cpp ships as a dynamic framework; bundle it.
+FRAMEWORK_SRC=".build/artifacts/transcribe-cpp-swift/CTranscribe/TranscribeCpp.xcframework/macos-arm64_x86_64/CTranscribe.framework"
+if [[ -d "${FRAMEWORK_SRC}" ]]; then
+  echo "==> bundling CTranscribe.framework"
+  ditto "${FRAMEWORK_SRC}" "${APP}/Contents/Frameworks/CTranscribe.framework"
+fi
+
+BIN_PATH="${APP}/Contents/MacOS/${APP_NAME}"
+if ! otool -l "${BIN_PATH}" | grep -q "@executable_path/../Frameworks"; then
+  echo "==> adding Frameworks rpath"
+  install_name_tool -add_rpath "@executable_path/../Frameworks" "${BIN_PATH}"
+fi
+
+IDENTITY="${RUSPHER_CODESIGN_IDENTITY:-Ruspher Dev}"
+if security find-identity -v -p codesigning 2>/dev/null | grep -q "\"${IDENTITY}\""; then
+  SIGN_ID="${IDENTITY}"
+  echo "==> signing with '${IDENTITY}'"
+else
+  SIGN_ID="-"
+  echo "==> signing ad-hoc (identity '${IDENTITY}' not found)"
+fi
+
+# Sign nested code first, then the app. Avoid --deep: it hides signing order
+# mistakes and is discouraged by Apple.
+if [[ -d "${APP}/Contents/Frameworks/CTranscribe.framework" ]]; then
+  codesign --force --sign "${SIGN_ID}" "${APP}/Contents/Frameworks/CTranscribe.framework" >/dev/null
+fi
+codesign --force --sign "${SIGN_ID}" "${APP}" >/dev/null
+
+echo "==> done: ${APP}"

@@ -1,0 +1,6 @@
+.build/
+dist/
+.swiftpm/
+*.gguf
+Resources/AppIcon.iconset/
+.DS_Store
