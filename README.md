@@ -15,9 +15,7 @@
 </p>
 
 <p>
-  <img src="docs/orb-recording.png" width="150" alt="Индикатор записи">
-  &nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="docs/orb-transcribing.png" width="150" alt="Индикатор распознавания">
+  <img src="docs/hero.png" width="100%" alt="Ruspher — нативный Metal-индикатор">
 </p>
 
 </div>
