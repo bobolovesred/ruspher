@@ -1,53 +1,105 @@
+<div align="center">
+
 # Ruspher
 
-Локальная диктовка для macOS на **GigaAM-v4** и других ASR-моделях. Офлайн, без облака и подписок.
+**Локальная офлайн-диктовка для macOS**
 
-<p align="center">
-  <img src="docs/orb-recording.png" width="160" alt="Запись">
-  <img src="docs/orb-transcribing.png" width="160" alt="Распознавание">
+Зажмите клавишу, скажите фразу, отпустите — текст появится прямо у курсора.<br>
+Всё работает на Apple Silicon через Metal. Без облака, аккаунтов и подписок.
+
+<p>
+  <img src="https://img.shields.io/badge/macOS-14%2B-111111?style=flat-square&logo=apple" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/Apple%20Silicon-Metal-5E4AE3?style=flat-square" alt="Apple Silicon Metal">
+  <img src="https://img.shields.io/badge/Swift-5.9-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 5.9">
+  <img src="https://img.shields.io/badge/License-MIT-2DA44E?style=flat-square" alt="MIT License">
 </p>
 
-Ruspher превращает речь в текст в любом приложении: зажмите правый `⌥`, говорите, отпустите. Модель работает на Mac через Metal, аудио не покидает устройство.
+<p>
+  <img src="docs/orb-recording.png" width="150" alt="Индикатор записи">
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="docs/orb-transcribing.png" width="150" alt="Индикатор распознавания">
+</p>
+
+</div>
+
+---
+
+## Зачем это нужно
+
+Встроенная диктовка macOS часто ошибается в русской речи и плохо дружит с техническими терминами, а облачные аналоги отправляют голос на сторонние серверы и просят подписку.
+
+**Ruspher** запускает современные ASR-модели локально через `transcribe.cpp` и Metal: быстро, тихо и полностью приватно. Аудио записывается в память, распознаётся на вашем Mac и никуда не отправляется.
 
 ## Возможности
 
-- Русская диктовка с пунктуацией, регистром и числами.
-- Пять моделей на выбор: GigaAM-v4, Parakeet TDT v3, Whisper Large v3 Turbo, Whisper Small и Qwen3-ASR. Переключение без перезапуска.
-- Свои модели: GGUF/BIN по ссылке или локальный файл.
-- Вставка в активное поле через Accessibility; для приложений вроде Telegram — проверка результата и clipboard fallback.
-- Нативная Metal-сфера у каретки, реагирует на голос. Без WebKit и JS.
-- История диктовок, поиск, словарь замен.
-- Menu bar, онбординг, автозапуск.
-- Запись до 5 минут; всё работает офлайн.
+- **Работает в любом приложении.** Вставка через Accessibility API (`AXSelectedText` / `AXValue`) с проверкой асинхронного применения — корректно работает в Telegram, Chrome, Electron-приложениях и обычных текстовых полях. Если поле не принимает AX-запись, аккуратно падает на буфер обмена + `⌘V` и возвращает прежний буфер.
+- **Умная обработка текста.** Автопробелы, подстройка регистра к окружающему тексту (с защитой заглавных терминов из словаря), замены слов (поддерживаются `\n` и `\t`), голосовые команды «новая строка» и «новый абзац».
+- **Несколько моделей на выбор.** Переключение прямо из menu bar или настроек без перезапуска, плюс загрузка своих `.gguf`/`.bin` по ссылке или с диска.
+- **Удобное управление.** Hold-to-talk на выбранной клавише-модификаторе, двойное нажатие для режима hands-free, системный хоткей `⌃⌥Space` и `Esc` для отмены.
+- **Комфортная запись.** Приглушение системного звука на время диктовки (учитывает ручное изменение громкости), выбор конкретного микрофона и предупреждение, если микрофон молчит.
+- **Нативный Metal-индикатор.** Компактная сфера у каретки реагирует на уровень голоса и меняет акцентный цвет под активную модель. Без WebKit и JavaScript.
+- **История и статистика.** Локальный журнал диктовок с поиском, быстрое копирование последней фразы из меню и статистика активности.
+
+## Поддерживаемые модели
+
+| Модель | Языки и особенности | Квантование | Размер |
+| :--- | :--- | :---: | :---: |
+| **GigaAM-v4** *(по умолчанию)* | Русский, пунктуация и регистр · Sber | `Q8_0` | 243 МБ |
+| **Parakeet TDT v3** | RU, EN + 25 языков, очень быстрая · NVIDIA | `Q8_0` | 705 МБ |
+| **Whisper Large v3 Turbo** | 99 языков, высокая точность · OpenAI | `Q5_K_M` | 591 МБ |
+| **Whisper Small** | 99 языков, компактная · OpenAI | `Q8_0` | 257 МБ |
+| **Qwen3-ASR 0.6B** | Мультиязычная · Alibaba | `Q8_0` | 811 МБ |
+
+Свои модели в форматах `.gguf` и `.bin` можно подключить в **Настройки → Модели**. Все файлы хранятся локально в `~/Library/Application Support/Ruspher/models`.
 
 ## Установка
 
-Требования: macOS 14+, Apple Silicon, Xcode Command Line Tools.
+**Требования:** macOS 14+, Apple Silicon, Xcode Command Line Tools.
+
+### Сборка из исходников
 
 ```bash
-./build_app.sh
-open dist/Ruspher.app
+git clone https://github.com/bobolovesred/ruspher.git
+cd ruspher
+./build_app.sh --install
+open -a Ruspher
 ```
 
-Модель по умолчанию — GigaAM-v4 (243 МБ) — скачивается при первом запуске. Остальные модели и свои GGUF/BIN можно добавить в **Настройки → Модели**. Путь: `~/Library/Application Support/Ruspher/models`.
+Чтобы просто собрать приложение в `dist/Ruspher.app` без копирования в `/Applications`, запустите `./build_app.sh`.
 
-## Использование
+При первом запуске откроется онбординг: выдайте доступ к **Микрофону** и **Accessibility** (нужен для глобального хоткея и вставки текста) и скачайте модель по умолчанию.
 
-- Правый `⌥` — говорить, пока клавиша зажата.
-- `⌃⌥Space` — старт/стоп, `Esc` — отмена.
-- При первом запуске разрешите микрофон и Accessibility.
+## Управление
 
-## Как работает
+| Действие | Как вызвать |
+| :--- | :--- |
+| Говорить (hold-to-talk) | Зажать клавишу-триггер *(по умолчанию правый `⌥`)* |
+| Режим hands-free | Двойное нажатие на триггер *(ещё одно нажатие завершает запись)* |
+| Переключить запись | `⌃⌥Space` |
+| Отменить запись | `Esc` |
 
-- `AVAudioEngine` → 16 kHz mono → `transcribe.cpp` + выбранная модель на Metal (по умолчанию GigaAM-v4).
-- `TextInserter`: Accessibility с проверкой результата, затем clipboard + `⌘V`.
-- `CrystalRenderer`: нативные Metal-проходы field / dust / composite.
+Клавишу-триггер можно сменить в **Настройки → Основные**: доступны правый/левый `⌥`, правый `⌘`, `Fn`, правый `⇧` и левый `⌃`.
+
+## Как это устроено
+
+```text
+AVAudioEngine (выбранный микрофон, hardware rate)
+  └─▶ ресемплинг в 16 kHz mono
+        └─▶ transcribe.cpp (Metal)
+              └─▶ замены + голосовые команды
+                    └─▶ TextInserter (AX → async verify → clipboard fallback)
+```
+
+- **`OverlayPanel` / `CrystalRenderer`** — прозрачная `NSPanel` у текстовой каретки с 3-проходным Metal-шейдером (`field` → `dust` → `composite`).
+- **`HotkeyMonitor` / `GlobalHotkey`** — глобальный перехват клавиши-триггера (hold + double-tap hands-free), `Esc` и резервный Carbon-хоткей `⌃⌥Space`.
+- **`AudioDucker`** — мягкое снижение громкости на время записи с восстановлением после остановки.
+- **`ModelManager`** — скачивание, проверка и локальный импорт GGUF/BIN моделей.
 
 ## Ограничения
 
-- Распознавание офлайн, после отпускания клавиши; стриминга нет.
-- Хоткей фиксированный: правый `⌥` и `⌃⌥Space`.
-- Одна диктовка — до 5 минут.
+- Распознавание запускается после окончания фразы — потокового вывода слов в реальном времени нет.
+- Максимальная длительность одной диктовки — 5 минут.
+- Приложение собирается без нотаризации Apple (при первом запуске из DMG может понадобиться открыть через правый клик → **Open**).
 
 ## Разработка
 
@@ -56,8 +108,16 @@ swift build
 .build/debug/Ruspher
 ```
 
-Релиз одной командой: `./scripts/release.sh` — см. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Подробности по сборке, диагностике (`--ax-dump`, логи `~/Library/Logs/Ruspher.log`) и выпуску релиза одной командой (`./scripts/release.sh`) — в [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Лицензии
 
-Код Ruspher — MIT. Модели: GigaAM-v4 © Sber (MIT), Whisper © OpenAI (MIT / Apache 2.0), Parakeet TDT © NVIDIA (CC BY 4.0), Qwen3-ASR © Alibaba (Apache 2.0). transcribe.cpp (MIT), CrystalizedBall © David Haz (MIT + Commons Clause). Текст лицензии компонента: [Resources/ThirdParty/REACT_BITS_LICENSE.md](Resources/ThirdParty/REACT_BITS_LICENSE.md).
+Код **Ruspher** распространяется под лицензией [MIT](LICENSE).
+
+Используемые компоненты и модели:
+- [transcribe.cpp](https://github.com/Beingpax/Transcribe-cpp-swift) (`TranscribeCpp`) — MIT
+- **GigaAM-v4** © Sber — MIT
+- **Parakeet TDT v3** © NVIDIA — CC BY 4.0
+- **Whisper** © OpenAI — MIT / Apache 2.0
+- **Qwen3-ASR** © Alibaba — Apache 2.0
+- **CrystalizedBall** © David Haz — MIT + Commons Clause ([текст лицензии](Resources/ThirdParty/REACT_BITS_LICENSE.md))
