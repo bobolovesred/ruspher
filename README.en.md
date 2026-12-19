@@ -32,6 +32,12 @@ Built-in macOS dictation struggles with Russian and technical vocabulary, while 
 
 **Ruspher** runs modern ASR models locally through `transcribe.cpp` and Metal — fast, quiet, and private. Audio stays in memory, is transcribed on your Mac, and never leaves the device.
 
+## Demo
+
+<p align="center">
+  <img src="docs/demo.gif" width="100%" alt="Ruspher dictation demo">
+</p>
+
 ## Features
 
 - **Works in any app.** Inserts text via the Accessibility API (`AXSelectedText` / `AXValue`) with async verification and per-app strategy caching (`bundleID::role`) — fast and duplicate-free in Telegram, Chrome, Electron apps, and standard fields. Falls back cleanly to clipboard + `⌘V` and restores your previous clipboard when AX isn't supported.
