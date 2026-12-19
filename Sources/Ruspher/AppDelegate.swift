@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var updateSeparatorItem: NSMenuItem?
     private var modelStatusItem: NSMenuItem?
     private var modelSubmenu: NSMenu?
+    private var translateDictateItem: NSMenuItem?
     private var pasteLastItem: NSMenuItem?
     private var copyLastItem: NSMenuItem?
     private var settingsWindow: NSWindow?
@@ -35,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var silenceHintWork: DispatchWorkItem?
     private var heardVoiceInRecording = false
     private var hitRecordingLimit = false
+    private var dictationTranslateMode = false
 
     private enum Phase { case idle, recording, transcribing }
     private var phase: Phase = .idle
@@ -125,6 +127,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         dictate.image = menuSymbol("mic.fill")
         dictate.target = self
         menu.addItem(dictate)
+
+        let translateItem = NSMenuItem(
+            title: "Диктовать с переводом (\(state.translatorSettings.pairLabel))",
+            action: #selector(toggleTranslateDictation),
+            keyEquivalent: "t"
+        )
+        translateItem.keyEquivalentModifierMask = [.control, .option]
+        translateItem.image = menuSymbol("translate")
+        translateItem.target = self
+        menu.addItem(translateItem)
+        translateDictateItem = translateItem
 
         let pasteLast = NSMenuItem(title: "Вставить последнюю диктовку", action: #selector(pasteLastTranscript), keyEquivalent: "v")
         pasteLast.keyEquivalentModifierMask = [.control, .option]
@@ -217,9 +230,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             .store(in: &cancellables)
 
+        Publishers.CombineLatest3(state.$translatorEnabled, state.$translatorSourceLang, state.$translatorTargetLang)
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _, _, _ in
+                self?.refreshMenu()
+            }
+            .store(in: &cancellables)
+
         hotkey.onPress = { [weak self] in
             Log.write("hotkey press")
-            self?.beginDictation()
+            self?.beginDictation(translate: false)
+        }
+        hotkey.onTranslatePress = { [weak self] in
+            guard let self else { return }
+            Log.write("hotkey press [translate]")
+            if self.state.translatorEnabled {
+                self.beginDictation(translate: true)
+            } else {
+                self.beginDictation(translate: false)
+            }
+        }
+        hotkey.onUpgradeToTranslate = { [weak self] in
+            guard let self, self.phase == .recording, !self.dictationTranslateMode, self.state.translatorEnabled else { return }
+            self.dictationTranslateMode = true
+            self.overlay.model.accentHex = TranslatorService.accentHex
+            self.overlay.model.translationBadge = self.state.translatorSettings.pairLabel
+            self.haptic(.levelChange)
+            Log.write("upgraded active recording to [translate \(self.state.translatorSettings.pairLabel)]")
         }
         hotkey.onRelease = { [weak self] in
             Log.write("hotkey release")
@@ -250,6 +288,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         globalHotkey.setHandler(id: GlobalHotkey.quickHistoryID) { [weak self] in
             Log.write("global hotkey ⌃⌥H")
             self?.toggleQuickHistory()
+        }
+        globalHotkey.setHandler(id: GlobalHotkey.translateDictationID) { [weak self] in
+            Log.write("global hotkey ⌃⌥T")
+            self?.toggleTranslateDictation()
         }
         globalHotkey.register()
     }
@@ -298,6 +340,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.overlay.model.micSilentWarning = false
             self.overlay.model.handsFree = false
             self.overlay.model.recordingStartedAt = nil
+            self.overlay.model.translationBadge = nil
+            self.dictationTranslateMode = false
             self.ducker.restore()
             self.hotkey.resetLock()
             self.phase = .idle
@@ -561,6 +605,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         modelStatusItem?.image = menuSymbol(state.modelReady ? "checkmark.circle" : "cpu")
         copyLastItem?.isEnabled = !lastTranscript.isEmpty || !history.entries.isEmpty
         pasteLastItem?.isEnabled = !lastTranscript.isEmpty || !history.entries.isEmpty
+        translateDictateItem?.title = "Диктовать с переводом (\(state.translatorSettings.pairLabel))"
+        translateDictateItem?.isHidden = !state.translatorEnabled
 
         guard let submenu = modelSubmenu else { return }
         submenu.removeAllItems()
@@ -645,7 +691,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func toggleDictation() {
         switch phase {
         case .idle:
-            beginDictation()
+            beginDictation(translate: false)
         case .recording:
             endDictation()
         case .transcribing:
@@ -653,7 +699,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func beginDictation() {
+    @objc private func toggleTranslateDictation() {
+        switch phase {
+        case .idle:
+            guard state.translatorEnabled else {
+                overlay.message("Переводчик выключен", autoHide: 1.8)
+                state.settingsSection = .translator
+                showSettings()
+                return
+            }
+            beginDictation(translate: true)
+        case .recording:
+            endDictation()
+        case .transcribing:
+            break
+        }
+    }
+
+    private func beginDictation(translate: Bool = false) {
         guard phase == .idle else { return }
 
         guard state.modelReady else {
@@ -676,7 +739,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
 
-        Log.write("begin recording")
+        dictationTranslateMode = translate
+        Log.write("begin recording\(translate ? " [translate \(state.translatorSettings.pairLabel)]" : "")")
         if quickHistory.isVisible {
             quickHistory.hide(restoreFocus: false)
         }
@@ -689,7 +753,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         haptic(.alignment)
         if state.playSound { NSSound(named: "Pop")?.play() }
 
-        overlay.model.accentHex = state.activeModel.accentHex
+        overlay.model.accentHex = translate ? TranslatorService.accentHex : state.activeModel.accentHex
+        overlay.model.translationBadge = translate ? state.translatorSettings.pairLabel : nil
         overlay.model.micSilentWarning = false
         overlay.model.handsFree = false
         overlay.model.recordingStartedAt = startedAt
@@ -742,9 +807,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         recordingLimitWork = nil
         silenceHintWork?.cancel()
         silenceHintWork = nil
+        let shouldTranslate = dictationTranslateMode
+        let translationSettings = state.translatorSettings
+        dictationTranslateMode = false
+
         overlay.model.micSilentWarning = false
         overlay.model.handsFree = false
         overlay.model.recordingStartedAt = nil
+        if !shouldTranslate {
+            overlay.model.translationBadge = nil
+        }
         hotkey.resetLock()
         ducker.restore()
 
@@ -756,6 +828,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // Ignore brief taps (< 250 ms), including the first tap of a double-tap.
             guard capture.durationSeconds > 0.25 else {
                 self.phase = .idle
+                self.overlay.model.translationBadge = nil
                 self.overlay.hide()
                 return
             }
@@ -770,6 +843,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard samples.count > 1_600 else {
                     DispatchQueue.main.async {
                         self.phase = .idle
+                        self.overlay.model.translationBadge = nil
                         self.overlay.hide()
                     }
                     return
@@ -782,43 +856,101 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmed.isEmpty else {
                             self.phase = .idle
+                            self.overlay.model.translationBadge = nil
                             self.overlay.message("Тишина", autoHide: 1.4)
                             return
                         }
-                        let final = self.state.applyReplacements(to: trimmed)
-                        Log.write("transcribed chars=\(final.count)")
-                        self.lastTranscript = final
-                        self.history.add(text: final, appName: self.recordingAppName, duration: duration)
-                        self.refreshMenu()
+                        let prepared = self.state.applyReplacements(to: trimmed)
+                        Log.write("transcribed chars=\(prepared.count)")
 
-                        let inserted = TextInserter.insert(
-                            final,
-                            autoSpace: self.state.autoSpace,
-                            smartCase: self.state.smartCase,
-                            protectedTerms: self.state.protectedCapitalizedTerms
-                        )
-                        Log.write("inserted=\(inserted) axTrusted=\(TextInserter.isAccessibilityTrusted())")
-                        if !inserted {
-                            TextInserter.copyToClipboard(final)
-                            self.overlay.message("Текст в буфере", autoHide: 2.5)
-                            self.phase = .idle
-                            return
-                        }
-
-                        self.phase = .idle
-                        if self.hitRecordingLimit {
-                            let minutes = Int(AudioRecorder.maxRecordingSeconds / 60)
-                            self.overlay.message("Лимит записи \(minutes) мин", autoHide: 2.5)
+                        if shouldTranslate {
+                            Task {
+                                do {
+                                    let translated = try await TranslatorService.translate(prepared, settings: translationSettings)
+                                    Log.write("translated \(translationSettings.pairLabel) backend=\(translationSettings.backend.rawValue) chars=\(translated.count)")
+                                    await MainActor.run {
+                                        self.finishInsertion(
+                                            text: translated,
+                                            duration: duration,
+                                            originalText: prepared,
+                                            translationPair: translationSettings.pairLabel,
+                                            warningMessage: nil
+                                        )
+                                    }
+                                } catch {
+                                    Log.write("translation failed: \(error.localizedDescription)")
+                                    await MainActor.run {
+                                        let shortError = (error as? TranslatorError).map { _ in error.localizedDescription } ?? "Ошибка перевода"
+                                        self.finishInsertion(
+                                            text: prepared,
+                                            duration: duration,
+                                            originalText: nil,
+                                            translationPair: nil,
+                                            warningMessage: shortError
+                                        )
+                                    }
+                                }
+                            }
                         } else {
-                            self.overlay.hide()
+                            self.finishInsertion(
+                                text: prepared,
+                                duration: duration,
+                                originalText: nil,
+                                translationPair: nil,
+                                warningMessage: nil
+                            )
                         }
                     case .failure(let error):
                         print("Ruspher: transcription failed: \(error)")
                         self.phase = .idle
+                        self.overlay.model.translationBadge = nil
                         self.overlay.message("Ошибка", autoHide: 2.2)
                     }
                 }
             }
+        }
+    }
+
+    private func finishInsertion(
+        text final: String,
+        duration: TimeInterval,
+        originalText: String?,
+        translationPair: String?,
+        warningMessage: String?
+    ) {
+        lastTranscript = final
+        history.add(
+            text: final,
+            appName: recordingAppName,
+            duration: duration,
+            originalText: originalText,
+            translationPair: translationPair
+        )
+        refreshMenu()
+        overlay.model.translationBadge = nil
+
+        let inserted = TextInserter.insert(
+            final,
+            autoSpace: state.autoSpace,
+            smartCase: state.smartCase,
+            protectedTerms: state.protectedCapitalizedTerms
+        )
+        Log.write("inserted=\(inserted) axTrusted=\(TextInserter.isAccessibilityTrusted())")
+        if !inserted {
+            TextInserter.copyToClipboard(final)
+            overlay.message("Текст в буфере", autoHide: 2.5)
+            phase = .idle
+            return
+        }
+
+        phase = .idle
+        if let warningMessage {
+            overlay.message(warningMessage, autoHide: 3.0)
+        } else if hitRecordingLimit {
+            let minutes = Int(AudioRecorder.maxRecordingSeconds / 60)
+            overlay.message("Лимит записи \(minutes) мин", autoHide: 2.5)
+        } else {
+            overlay.hide()
         }
     }
 
@@ -832,6 +964,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         overlay.model.micSilentWarning = false
         overlay.model.handsFree = false
         overlay.model.recordingStartedAt = nil
+        overlay.model.translationBadge = nil
+        dictationTranslateMode = false
         hitRecordingLimit = false
         hotkey.resetLock()
         ducker.restore()

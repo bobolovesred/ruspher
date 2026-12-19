@@ -16,6 +16,7 @@ final class OverlayModel: ObservableObject {
     @Published var micSilentWarning: Bool = false
     @Published var handsFree: Bool = false
     @Published var recordingStartedAt: Date?
+    @Published var translationBadge: String?
 
     func pushLevel(_ level: Float) {
         levels.removeFirst()
@@ -217,6 +218,10 @@ struct PillView: View {
                 silencePill
                     .offset(y: OverlayController.pillSize.height / 2 + 12)
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
+            } else if let badge = model.translationBadge, isActive {
+                translationPill(text: model.state == .transcribing ? "Перевожу…" : badge)
+                    .offset(y: OverlayController.pillSize.height / 2 + 12)
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
             } else if model.state == .recording && model.handsFree, let startedAt = model.recordingStartedAt {
                 handsFreeTimerPill(startedAt: startedAt)
                     .offset(y: OverlayController.pillSize.height / 2 + 12)
@@ -231,6 +236,7 @@ struct PillView: View {
         .frame(width: OverlayController.panelSize.width, height: OverlayController.panelSize.height)
         .animation(.easeOut(duration: 0.20), value: model.micSilentWarning)
         .animation(.easeOut(duration: 0.20), value: model.handsFree)
+        .animation(.easeOut(duration: 0.20), value: model.translationBadge)
     }
 
     private var orbLens: some View {
@@ -313,6 +319,35 @@ struct PillView: View {
         .animation(.interactiveSpring(response: 0.12, dampingFraction: 0.70), value: level)
         .shadow(color: .black.opacity(0.36), radius: 14, x: 0, y: 6)
         .shadow(color: .black.opacity(0.18), radius: 3, x: 0, y: 1)
+    }
+
+    private func translationPill(text: String) -> some View {
+        let gold = Color(red: 0.96, green: 0.77, blue: 0.26)
+        return HStack(spacing: 5) {
+            Image(systemName: "translate")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(gold)
+            Text(text)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.94))
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(
+            Capsule(style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    Capsule(style: .continuous)
+                        .fill(Color(red: 0.06, green: 0.06, blue: 0.09).opacity(0.82))
+                )
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(gold.opacity(0.55), lineWidth: 0.8)
+        )
+        .shadow(color: .black.opacity(0.28), radius: 8, x: 0, y: 3)
     }
 
     private func handsFreeTimerPill(startedAt: Date) -> some View {

@@ -13,6 +13,7 @@ final class GlobalHotkey {
     static let toggleDictationID: UInt32 = 1
     static let pasteLastID: UInt32 = 2
     static let quickHistoryID: UInt32 = 3
+    static let translateDictationID: UInt32 = 4
 
     private static let signature: OSType = 0x52535048 // 'RSPH'
 
@@ -45,6 +46,11 @@ final class GlobalHotkey {
         register(Binding(
             id: Self.quickHistoryID,
             keyCode: UInt32(kVK_ANSI_H),
+            modifiers: UInt32(controlKey | optionKey)
+        ))
+        register(Binding(
+            id: Self.translateDictationID,
+            keyCode: UInt32(kVK_ANSI_T),
             modifiers: UInt32(controlKey | optionKey)
         ))
     }

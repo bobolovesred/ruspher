@@ -7,6 +7,8 @@ struct HistoryEntry: Codable, Identifiable, Equatable {
     var text: String
     var appName: String
     var duration: Double
+    var originalText: String? = nil
+    var translationPair: String? = nil
 }
 
 final class HistoryStore: ObservableObject {
@@ -23,12 +25,25 @@ final class HistoryStore: ObservableObject {
         load()
     }
 
-    func add(text: String, appName: String, duration: Double) {
+    func add(
+        text: String,
+        appName: String,
+        duration: Double,
+        originalText: String? = nil,
+        translationPair: String? = nil
+    ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
         entries.insert(
-            HistoryEntry(date: Date(), text: trimmed, appName: appName, duration: duration),
+            HistoryEntry(
+                date: Date(),
+                text: trimmed,
+                appName: appName,
+                duration: duration,
+                originalText: originalText,
+                translationPair: translationPair
+            ),
             at: 0
         )
         if entries.count > limit {

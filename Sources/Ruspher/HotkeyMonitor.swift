@@ -57,6 +57,8 @@ enum TriggerKey: String, CaseIterable, Identifiable, Codable {
 /// Global hold-to-talk and double-tap hands-free on the configured modifier key, Esc to cancel.
 final class HotkeyMonitor {
     var onPress: (() -> Void)?
+    var onTranslatePress: (() -> Void)?
+    var onUpgradeToTranslate: (() -> Void)?
     var onRelease: (() -> Void)?
     var onHandsFreeLock: (() -> Void)?
     /// Returns true if an active dictation was cancelled (so Esc should be consumed).
@@ -84,8 +86,24 @@ final class HotkeyMonitor {
     private var lastQuickTapAt: Date?
 
     private let escapeKeyCode: UInt16 = 53
+    private let leftShiftKeyCode: UInt16 = 56
+    private let rightShiftKeyCode: UInt16 = 60
     private let maxQuickTapDuration: TimeInterval = 0.32
     private let doubleTapWindow: TimeInterval = 0.40
+
+    private func isTranslateModifierPresent(in flags: NSEvent.ModifierFlags) -> Bool {
+        if triggerKey == .rightShift {
+            return flags.contains(.option)
+        }
+        return flags.contains(.shift)
+    }
+
+    private func isTranslateModifierKeyCode(_ keyCode: UInt16) -> Bool {
+        if triggerKey == .rightShift {
+            return keyCode == TriggerKey.rightOption.keyCode || keyCode == TriggerKey.leftOption.keyCode
+        }
+        return keyCode == leftShiftKeyCode || keyCode == rightShiftKeyCode
+    }
 
     func start() {
         globalFlags = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
@@ -135,8 +153,14 @@ final class HotkeyMonitor {
     }
 
     private func handleFlags(_ event: NSEvent) {
+        if isDown && isTranslateModifierKeyCode(event.keyCode) && isTranslateModifierPresent(in: event.modifierFlags) {
+            onUpgradeToTranslate?()
+            return
+        }
+
         guard event.keyCode == triggerKey.keyCode else { return }
         let isDownNow = event.modifierFlags.contains(triggerKey.modifierFlag)
+        let translateHeld = isTranslateModifierPresent(in: event.modifierFlags)
         let now = Date()
 
         if isDownNow && !isDown {
@@ -156,13 +180,21 @@ final class HotkeyMonitor {
                 isLocked = true
                 lastQuickTapAt = nil
                 lastPressAt = nil
-                onPress?()
+                if translateHeld, let onTranslatePress {
+                    onTranslatePress()
+                } else {
+                    onPress?()
+                }
                 onHandsFreeLock?()
                 return
             }
 
             lastPressAt = now
-            onPress?()
+            if translateHeld, let onTranslatePress {
+                onTranslatePress()
+            } else {
+                onPress?()
+            }
         } else if !isDownNow && isDown {
             isDown = false
 

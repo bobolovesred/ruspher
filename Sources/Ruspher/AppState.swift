@@ -18,6 +18,13 @@ final class AppState: ObservableObject {
         static let duckAudio = "duckAudio"
         static let triggerKey = "triggerKey"
         static let inputDeviceUID = "inputDeviceUID"
+        static let translatorEnabled = "translatorEnabled"
+        static let translatorBackend = "translatorBackend"
+        static let translatorSourceLang = "translatorSourceLang"
+        static let translatorTargetLang = "translatorTargetLang"
+        static let translatorEndpoint = "translatorEndpoint"
+        static let translatorModel = "translatorModel"
+        static let translatorAPIKey = "translatorAPIKey"
     }
 
     @Published var replacements: [Replacement] = [] {
@@ -45,7 +52,39 @@ final class AppState: ObservableObject {
     @Published var inputDeviceUID: String = "" {
         didSet { UserDefaults.standard.set(inputDeviceUID, forKey: Keys.inputDeviceUID) }
     }
+    @Published var translatorEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(translatorEnabled, forKey: Keys.translatorEnabled) }
+    }
+    @Published var translatorBackend: TranslationBackend = .apple {
+        didSet { UserDefaults.standard.set(translatorBackend.rawValue, forKey: Keys.translatorBackend) }
+    }
+    @Published var translatorSourceLang: TranslationLanguage = .ru {
+        didSet { UserDefaults.standard.set(translatorSourceLang.rawValue, forKey: Keys.translatorSourceLang) }
+    }
+    @Published var translatorTargetLang: TranslationLanguage = .en {
+        didSet { UserDefaults.standard.set(translatorTargetLang.rawValue, forKey: Keys.translatorTargetLang) }
+    }
+    @Published var translatorEndpoint: String = TranslatorSettings.defaultEndpoint {
+        didSet { UserDefaults.standard.set(translatorEndpoint, forKey: Keys.translatorEndpoint) }
+    }
+    @Published var translatorModel: String = TranslatorSettings.defaultModel {
+        didSet { UserDefaults.standard.set(translatorModel, forKey: Keys.translatorModel) }
+    }
+    @Published var translatorAPIKey: String = "" {
+        didSet { UserDefaults.standard.set(translatorAPIKey, forKey: Keys.translatorAPIKey) }
+    }
     @Published var availableInputDevices: [AudioInputDevice] = []
+
+    var translatorSettings: TranslatorSettings {
+        TranslatorSettings(
+            backend: translatorBackend,
+            source: translatorSourceLang,
+            target: translatorTargetLang,
+            endpoint: translatorEndpoint,
+            model: translatorModel,
+            apiKey: translatorAPIKey
+        )
+    }
 
     // Model / runtime status
     @Published var models: [ModelPreset] = ModelManager.shared.allModels
@@ -94,6 +133,22 @@ final class AppState: ObservableObject {
             triggerKey = parsedKey
         }
         inputDeviceUID = UserDefaults.standard.string(forKey: Keys.inputDeviceUID) ?? ""
+        translatorEnabled = (UserDefaults.standard.object(forKey: Keys.translatorEnabled) as? Bool) ?? true
+        if let rawBackend = UserDefaults.standard.string(forKey: Keys.translatorBackend),
+           let parsedBackend = TranslationBackend(rawValue: rawBackend) {
+            translatorBackend = parsedBackend
+        }
+        if let rawSource = UserDefaults.standard.string(forKey: Keys.translatorSourceLang),
+           let parsedSource = TranslationLanguage(rawValue: rawSource) {
+            translatorSourceLang = parsedSource
+        }
+        if let rawTarget = UserDefaults.standard.string(forKey: Keys.translatorTargetLang),
+           let parsedTarget = TranslationLanguage(rawValue: rawTarget) {
+            translatorTargetLang = parsedTarget
+        }
+        translatorEndpoint = UserDefaults.standard.string(forKey: Keys.translatorEndpoint) ?? TranslatorSettings.defaultEndpoint
+        translatorModel = UserDefaults.standard.string(forKey: Keys.translatorModel) ?? TranslatorSettings.defaultModel
+        translatorAPIKey = UserDefaults.standard.string(forKey: Keys.translatorAPIKey) ?? ""
         availableInputDevices = AudioInputDevice.listInputDevices()
         if let data = UserDefaults.standard.data(forKey: Keys.replacements),
            let decoded = try? JSONDecoder().decode([Replacement].self, from: data) {

@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
-    case general, stats, models, dictionary, history, about
+    case general, stats, models, translator, dictionary, history, about
 
     var id: String { rawValue }
 
@@ -11,6 +11,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .general: return "Основное"
         case .stats: return "Статистика"
         case .models: return "Модели"
+        case .translator: return "Переводчик"
         case .dictionary: return "Словарь"
         case .history: return "История"
         case .about: return "О приложении"
@@ -22,6 +23,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .general: return "slider.horizontal.3"
         case .stats: return "chart.bar.xaxis"
         case .models: return "square.stack.3d.up"
+        case .translator: return "translate"
         case .dictionary: return "text.badge.checkmark"
         case .history: return "clock.arrow.circlepath"
         case .about: return "info.circle"
@@ -157,6 +159,7 @@ struct SettingsRootView: View {
                 case .general: general
                 case .stats: StatsDashboardView(state: state, history: history)
                 case .models: modelsSection
+                case .translator: TranslatorSettingsView(state: state)
                 case .dictionary: dictionary
                 case .history: historySection
                 case .about: about
@@ -283,9 +286,13 @@ struct SettingsRootView: View {
                     Divider().padding(.leading, 14)
                     shortcutRow(keys: [state.triggerKey.shortLabel], title: "Удерживайте, чтобы говорить")
                     Divider().padding(.leading, 14)
+                    shortcutRow(keys: [state.triggerKey.shortLabel, state.triggerKey == .rightShift ? "⌥" : "⇧"], title: "Диктовка с переводом (\(state.translatorSettings.pairLabel))")
+                    Divider().padding(.leading, 14)
                     shortcutRow(keys: ["\(state.triggerKey.shortLabel) ×2"], title: "Диктовка без удержания (hands-free)")
                     Divider().padding(.leading, 14)
                     shortcutRow(keys: ["⌃", "⌥", "Space"], title: "Начать или остановить запись")
+                    Divider().padding(.leading, 14)
+                    shortcutRow(keys: ["⌃", "⌥", "T"], title: "Начать или остановить перевод")
                     Divider().padding(.leading, 14)
                     shortcutRow(keys: ["⌃", "⌥", "V"], title: "Повторно вставить последнюю диктовку")
                     Divider().padding(.leading, 14)
@@ -774,7 +781,23 @@ struct SettingsRootView: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
 
+                if let original = entry.originalText, !original.isEmpty {
+                    Text(original)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 HStack(spacing: 6) {
+                    if let pair = entry.translationPair {
+                        Text(pair)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.96, green: 0.77, blue: 0.26))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(Color(red: 0.96, green: 0.77, blue: 0.26).opacity(0.16)))
+                    }
                     Text(entry.appName)
                         .fontWeight(.medium)
                     Text("·")
