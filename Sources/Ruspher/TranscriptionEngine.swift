@@ -16,10 +16,21 @@ final class TranscriptionEngine {
 
     private(set) var isReady = false
     private(set) var limits: ModelLimits?
+    private(set) var loadedArch: String?
+    private(set) var loadedVariant: String?
 
     // MARK: - Loading
 
     private func performLoad(at path: String) throws {
+        // Release the previous session before its owning model so Metal buffers
+        // are freed prior to allocating the replacement model.
+        self.isReady = false
+        self.session = nil
+        self.model = nil
+        self.limits = nil
+        self.loadedArch = nil
+        self.loadedVariant = nil
+
         try? Transcribe.initBackends()
 
         let options: ModelOptions
@@ -30,6 +41,14 @@ final class TranscriptionEngine {
         }
 
         let model = try Model(path: path, options: options)
+        guard model.roles.contains(.asr) else {
+            throw NSError(
+                domain: "Ruspher",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "Файл не содержит модель распознавания речи (ASR)"]
+            )
+        }
+
         let session = try model.session(SessionOptions(nThreads: 4))
 
         // Warm up Metal kernels so the first real dictation doesn't pay the
@@ -49,23 +68,26 @@ final class TranscriptionEngine {
         let sessionLimit = limits.sessionMaxAudioSeconds > 0
             ? String(format: "%.1fs", limits.sessionMaxAudioSeconds)
             : "unbounded"
-        Log.write("model limits: model=\(modelLimit) session=\(sessionLimit) longForm=\(limits.supportsLongForm ? "yes" : "no")")
+        Log.write("model loaded arch=\(model.arch) variant=\(model.variant) limits: model=\(modelLimit) session=\(sessionLimit) longForm=\(limits.supportsLongForm ? "yes" : "no")")
 
         self.model = model
         self.session = session
         self.limits = limits
+        self.loadedArch = model.arch
+        self.loadedVariant = model.variant
         self.isReady = true
     }
 
-    func loadModel(at path: String, completion: ((Bool) -> Void)? = nil) {
+    func loadModel(at path: String, completion: ((Result<String, Error>) -> Void)? = nil) {
         queue.async {
             do {
                 try self.performLoad(at: path)
-                DispatchQueue.main.async { completion?(true) }
+                let arch = self.loadedArch ?? ""
+                DispatchQueue.main.async { completion?(.success(arch)) }
             } catch {
                 self.isReady = false
                 print("Ruspher: model load failed: \(error)")
-                DispatchQueue.main.async { completion?(false) }
+                DispatchQueue.main.async { completion?(.failure(error)) }
             }
         }
     }

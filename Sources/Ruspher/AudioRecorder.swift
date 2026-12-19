@@ -1,4 +1,6 @@
+import AudioToolbox
 import AVFoundation
+import CoreAudio
 
 /// Captures the microphone at the hardware rate, keeps mono float32 samples and
 /// resamples to 16 kHz on stop (what GigaAM expects).
@@ -7,7 +9,16 @@ final class AudioRecorder {
     /// forgotten hotkey cannot grow the in-memory PCM buffer without bound.
     static let maxRecordingSeconds: TimeInterval = 300
 
-    private let engine = AVAudioEngine()
+    struct RawCapture {
+        let samples: [Float]
+        let sampleRate: Double
+
+        var durationSeconds: TimeInterval {
+            sampleRate > 0 ? Double(samples.count) / sampleRate : 0
+        }
+    }
+
+    private var engine: AVAudioEngine?
     private let lock = NSLock()
     private var rawSamples: [Float] = []
     private var nativeRate: Double = 48_000
@@ -18,14 +29,36 @@ final class AudioRecorder {
     var onLevel: ((Float) -> Void)?
     var onError: ((String) -> Void)?
 
-    func start() {
+    func start(preferredDeviceUID: String? = nil) {
         guard !isRecording else { return }
 
         lock.lock()
         rawSamples.removeAll(keepingCapacity: true)
         lock.unlock()
 
+        // Fresh engine per recording picks up hardware input changes (AirPods, USB mics).
+        let engine = AVAudioEngine()
         let input = engine.inputNode
+
+        if let uid = preferredDeviceUID, !uid.isEmpty {
+            if var deviceID = AudioInputDevice.deviceID(forUID: uid),
+               let audioUnit = input.audioUnit {
+                let status = AudioUnitSetProperty(
+                    audioUnit,
+                    kAudioOutputUnitProperty_CurrentDevice,
+                    kAudioUnitScope_Global,
+                    0,
+                    &deviceID,
+                    UInt32(MemoryLayout<AudioDeviceID>.size)
+                )
+                if status != noErr {
+                    Log.write("audio: failed to select input device uid=\(uid) status=\(status), falling back to default")
+                }
+            } else {
+                Log.write("audio: preferred input device uid=\(uid) not connected, using default")
+            }
+        }
+
         let format = input.outputFormat(forBus: 0)
 
         guard format.sampleRate > 0, format.channelCount > 0 else {
@@ -60,6 +93,7 @@ final class AudioRecorder {
         engine.prepare()
         do {
             try engine.start()
+            self.engine = engine
             isRecording = true
         } catch {
             input.removeTap(onBus: 0)
@@ -67,25 +101,35 @@ final class AudioRecorder {
         }
     }
 
-    func stop() -> [Float] {
-        guard isRecording else { return [] }
+    func stopRaw() -> RawCapture {
+        guard isRecording else { return RawCapture(samples: [], sampleRate: nativeRate) }
         isRecording = false
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        if let engine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            self.engine = nil
+        }
 
         lock.lock()
         let captured = rawSamples
         rawSamples.removeAll(keepingCapacity: false)
         lock.unlock()
 
-        return Self.resample(captured, from: nativeRate, to: 16_000)
+        return RawCapture(samples: captured, sampleRate: nativeRate)
+    }
+
+    static func resampleTo16kHz(_ capture: RawCapture) -> [Float] {
+        resample(capture.samples, from: capture.sampleRate, to: 16_000)
     }
 
     func cancel() {
         guard isRecording else { return }
         isRecording = false
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        if let engine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            self.engine = nil
+        }
         lock.lock()
         rawSamples.removeAll(keepingCapacity: false)
         lock.unlock()
@@ -99,7 +143,10 @@ final class AudioRecorder {
         for value in samples { sum += value * value }
         let rms = sqrt(sum / Float(samples.count))
         let db = 20 * log10(max(rms, 1e-7))
-        return max(0, min(1, (db + 60) / 60))
+        // Gate quiet-room floor (-45 dB) and reach full dynamic range across
+        // normal conversational laptop mic levels (-45..-14 dB).
+        let normalized = max(0, min(1, (db + 45) / 31))
+        return pow(normalized, 1.15)
     }
 
     private static func resample(_ input: [Float], from sourceRate: Double, to targetRate: Double) -> [Float] {

@@ -29,43 +29,43 @@ struct CrystalSettings {
     var size: Float
 
     static let recording = CrystalSettings(
-        color: CrystalColor.hex(0x9478FF),
-        strands: 6,
-        crackle: 0.9,
-        flares: 0.6,
-        glow: 0.9,
-        sparks: 0.6,
-        particleCount: 4200,
-        fill: 0.5,
+        color: CrystalColor.hex(0x9675FF),
+        strands: 5,
+        crackle: 0.34,
+        flares: 0.28,
+        glow: 0.56,
+        sparks: 0.22,
+        particleCount: 3200,
+        fill: 0.52,
         motion: 0,
-        shape: 0,
-        depth: 0.6,
-        sway: 0.5,
-        twinkle: 0.5,
-        haze: 0.7,
-        speed: 1,
-        dustSpeed: 1,
-        size: 0.55
+        shape: 1,
+        depth: 0.65,
+        sway: 0.65,
+        twinkle: 0.55,
+        haze: 0.62,
+        speed: 0.95,
+        dustSpeed: 0.9,
+        size: 0.44
     )
 
     static let transcribing = CrystalSettings(
-        color: CrystalColor.hex(0x7FB4FF),
+        color: CrystalColor.hex(0x52B8FF),
         strands: 3,
-        crackle: 0.35,
-        flares: 0.35,
-        glow: 0.7,
-        sparks: 0.25,
-        particleCount: 4200,
+        crackle: 0.20,
+        flares: 0.25,
+        glow: 0.54,
+        sparks: 0.14,
+        particleCount: 3200,
         fill: 0.5,
-        motion: 0,
-        shape: 0,
-        depth: 0.6,
-        sway: 0.5,
-        twinkle: 0.5,
-        haze: 0.7,
-        speed: 0.7,
-        dustSpeed: 0.85,
-        size: 0.55
+        motion: 3,
+        shape: 1,
+        depth: 0.65,
+        sway: 0.45,
+        twinkle: 0.45,
+        haze: 0.78,
+        speed: 0.55,
+        dustSpeed: 0.75,
+        size: 0.49
     )
 
     static func forMode(_ mode: CrystalMode) -> CrystalSettings {
@@ -331,7 +331,7 @@ enum CrystalSimulation {
 
 // MARK: - Color math (OKLab, same constants as the WebGL source)
 
-private enum CrystalColor {
+enum CrystalColor {
     static func hex(_ value: UInt32) -> SIMD3<Float> {
         SIMD3<Float>(
             Float((value >> 16) & 0xff) / 255,

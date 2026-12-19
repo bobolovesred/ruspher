@@ -14,53 +14,45 @@ struct OnboardingView: View {
 
     var body: some View {
         ZStack {
-            background
+            Color(nsColor: .windowBackgroundColor)
+
+            // Subtle atmospheric aura behind the hero orb, works in both Light and Dark mode
+            RadialGradient(
+                colors: [
+                    Color(red: 0.58, green: 0.45, blue: 1.0).opacity(0.15),
+                    Color(red: 0.30, green: 0.66, blue: 1.0).opacity(0.06),
+                    .clear
+                ],
+                center: UnitPoint(x: 0.5, y: 0.17),
+                startRadius: 10,
+                endRadius: 230
+            )
 
             VStack(spacing: 22) {
-                icon
-                title
+                heroHeader
+                stepsCard
 
-                VStack(spacing: 12) {
-                    stepCard(
-                        number: 1,
-                        title: "Говорите",
-                        subtitle: "Зажмите правый ⌥ в любом приложении и отпустите, когда закончите.",
-                        trailing: AnyView(KeyCap("⌥"))
-                    )
-
-                    stepCard(
-                        number: 2,
-                        title: "Универсальный доступ",
-                        subtitle: state.axTrusted
-                            ? "Выдан. Хоткей и вставка работают."
-                            : "Нужен, чтобы ловить клавишу и вставлять текст.",
-                        trailing: AnyView(
-                            HStack(spacing: 10) {
-                                Circle()
-                                    .fill(state.axTrusted ? Color.green : Color.orange)
-                                    .frame(width: 8, height: 8)
-                                if !state.axTrusted {
-                                    Button("Разрешить") { onCheckPermissions() }
-                                        .buttonStyle(.borderedProminent)
-                                        .controlSize(.small)
-                                }
-                            }
-                        )
-                    )
-
-                    stepCard(
-                        number: 3,
-                        title: "Модель GigaAM-v4",
-                        subtitle: state.modelReady
-                            ? "Загружена и готова. Всё работает офлайн."
-                            : "255 МБ, скачивается один раз.",
-                        trailing: AnyView(modelControl)
+                if let error = state.lastError {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text(error)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.orange.opacity(0.08))
                     )
                 }
 
                 Spacer(minLength: 0)
 
-                HStack(spacing: 12) {
+                HStack {
                     Button("Настроить позже") { onFinish() }
                         .buttonStyle(.borderless)
                         .foregroundStyle(.secondary)
@@ -70,93 +62,166 @@ struct OnboardingView: View {
                     Button {
                         onFinish()
                     } label: {
-                        Text("Начать")
-                            .frame(minWidth: 110)
+                        Text("Начать диктовать")
+                            .frame(minWidth: 132)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .disabled(!canFinish)
                 }
             }
-            .padding(34)
+            .padding(.horizontal, 36)
+            .padding(.top, 38)
+            .padding(.bottom, 28)
         }
-        .frame(width: 640, height: 600)
+        .frame(width: 620, height: 560)
     }
 
-    private var background: some View {
-        ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.07, green: 0.06, blue: 0.16),
-                    Color(red: 0.13, green: 0.07, blue: 0.24),
-                    Color(red: 0.04, green: 0.10, blue: 0.22)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
+    private var heroHeader: some View {
+        VStack(spacing: 12) {
+            // Live Metal Crystal Orb inside its obsidian glass lens
+            ZStack {
+                Circle()
+                    .fill(Color(red: 0.58, green: 0.45, blue: 1.0).opacity(0.16))
+                    .frame(width: 96, height: 96)
+                    .blur(radius: 14)
+
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                Color(red: 0.08, green: 0.08, blue: 0.13),
+                                Color(red: 0.03, green: 0.03, blue: 0.06)
+                            ],
+                            center: .center,
+                            startRadius: 4,
+                            endRadius: 42
+                        )
+                    )
+                    .frame(width: 82, height: 82)
+
+                CrystalBallView(level: 0.22, mode: .recording, active: true)
+                    .frame(width: 118, height: 118)
+                    .clipShape(Circle().inset(by: 19))
+
+                Circle()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                .white.opacity(0.32),
+                                .white.opacity(0.06),
+                                Color(red: 0.58, green: 0.45, blue: 1.0).opacity(0.32)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1
+                    )
+                    .frame(width: 82, height: 82)
+            }
+            .shadow(color: .black.opacity(0.24), radius: 14, x: 0, y: 6)
+
+            VStack(spacing: 5) {
+                Text("Ruspher")
+                    .font(.system(size: 28, weight: .bold))
+                Text("Локальная диктовка на \(state.activeModel.name). Голос не покидает Mac.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var stepsCard: some View {
+        VStack(spacing: 0) {
+            stepRow(
+                icon: "keyboard",
+                iconColor: Color(red: 0.58, green: 0.45, blue: 1.0),
+                title: "Говорите по удержанию",
+                subtitle: "Зажмите правый ⌥ в любом приложении и отпустите — текст вставится в поле.",
+                trailing: AnyView(
+                    HStack(spacing: 4) {
+                        KeyCap("Правый ⌥")
+                    }
+                )
             )
 
-            Circle()
-                .fill(Color(red: 0.45, green: 0.22, blue: 0.85).opacity(0.35))
-                .frame(width: 340, height: 340)
-                .blur(radius: 90)
-                .offset(x: -190, y: -190)
+            Divider().padding(.leading, 56)
 
-            Circle()
-                .fill(Color(red: 0.10, green: 0.55, blue: 0.90).opacity(0.28))
-                .frame(width: 320, height: 320)
-                .blur(radius: 90)
-                .offset(x: 210, y: 210)
+            stepRow(
+                icon: "hand.raised.fill",
+                iconColor: state.axTrusted ? .green : .orange,
+                title: "Универсальный доступ",
+                subtitle: state.axTrusted
+                    ? "Выдан. Глобальный хоткей и вставка текста работают."
+                    : "Нужен системе, чтобы ловить клавишу и вставлять текст в другие окна.",
+                trailing: AnyView(
+                    Group {
+                        if state.axTrusted {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 19))
+                                .foregroundStyle(.green)
+                        } else {
+                            Button("Разрешить") { onCheckPermissions() }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                        }
+                    }
+                )
+            )
+
+            Divider().padding(.leading, 56)
+
+            stepRow(
+                icon: "cpu",
+                iconColor: state.modelReady ? .green : Color(red: 0.32, green: 0.72, blue: 1.0),
+                title: "Модель \(state.activeModel.name)",
+                subtitle: state.modelReady
+                    ? "Загружена и готова. Работает полностью офлайн."
+                    : "\(state.activeModel.sizeLabel), скачивается один раз в Application Support.",
+                trailing: AnyView(modelControl)
+            )
         }
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
     }
 
-    private var icon: some View {
-        Image(nsImage: NSApp.applicationIconImage)
-            .resizable()
-            .frame(width: 92, height: 92)
-            .shadow(color: .black.opacity(0.35), radius: 20, x: 0, y: 10)
-    }
-
-    private var title: some View {
-        VStack(spacing: 6) {
-            Text("Ruspher")
-                .font(.system(size: 34, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
-            Text("Локальная диктовка на GigaAM-v4. Ничего не уходит в сеть.")
-                .font(.callout)
-                .foregroundStyle(.white.opacity(0.65))
-        }
-    }
-
-    private func stepCard(number: Int, title: String, subtitle: String, trailing: AnyView) -> some View {
+    private func stepRow(
+        icon: String,
+        iconColor: Color,
+        title: String,
+        subtitle: String,
+        trailing: AnyView
+    ) -> some View {
         HStack(spacing: 14) {
-            Text("\(number)")
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(.white.opacity(0.12)))
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(iconColor.opacity(0.14))
+                    .frame(width: 32, height: 32)
+                Image(systemName: icon)
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(iconColor)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .semibold))
                 Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer(minLength: 12)
             trailing
         }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(.white.opacity(0.07))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(.white.opacity(0.10), lineWidth: 1)
-        )
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
     }
 
     @ViewBuilder
@@ -164,19 +229,28 @@ struct OnboardingView: View {
         if state.modelDownloading {
             HStack(spacing: 8) {
                 ProgressView(value: state.downloadProgress)
-                    .frame(width: 90)
+                    .frame(width: 84)
                 Text("\(Int(state.downloadProgress * 100))%")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(.secondary)
+            }
+        } else if state.modelLoading {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Загрузка…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         } else if state.modelReady {
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 20))
-                .foregroundStyle(Color(red: 0.25, green: 0.88, blue: 0.55))
+                .font(.system(size: 19))
+                .foregroundStyle(.green)
         } else {
-            Button("Скачать 255 МБ") { onDownload() }
+            Button("Скачать") { onDownload() }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
+                .disabled(state.modelDownloading)
         }
     }
 }

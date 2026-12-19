@@ -111,6 +111,7 @@ final class CrystalRenderer: NSObject, MTKViewDelegate {
 
     private var settings = CrystalSettings.recording
     private var palette = CrystalPalette.make(for: CrystalSettings.recording.color)
+    private var recordingAccentHex: UInt32 = 0x9675FF
     private(set) var mode: CrystalMode = .recording
     private(set) var active = false
 
@@ -223,10 +224,10 @@ final class CrystalRenderer: NSObject, MTKViewDelegate {
 
     func beginSession() {
         lastTime = 0
-        introClock = reducedMotion ? 1 : 0
+        introClock = reducedMotion ? 1 : 0.18
         surge = 0
         arcs.removeAll(keepingCapacity: true)
-        nextArc = 0.3
+        nextArc = 0.2
     }
 
     /// Resume after a mode change without replaying the intro.
@@ -240,10 +241,23 @@ final class CrystalRenderer: NSObject, MTKViewDelegate {
         levelLock.unlock()
     }
 
+    func setRecordingAccent(_ hex: UInt32) {
+        guard hex != recordingAccentHex else { return }
+        recordingAccentHex = hex
+        if mode == .recording {
+            settings.color = CrystalColor.hex(hex)
+            palette = CrystalPalette.make(for: settings.color)
+            updateToneBuffer()
+        }
+    }
+
     func setMode(_ mode: CrystalMode) {
         guard mode != self.mode else { return }
         self.mode = mode
         settings = CrystalSettings.forMode(mode)
+        if mode == .recording {
+            settings.color = CrystalColor.hex(recordingAccentHex)
+        }
         palette = CrystalPalette.make(for: settings.color)
         updateToneBuffer()
         rebuildParticlesIfNeeded()
@@ -308,9 +322,14 @@ final class CrystalRenderer: NSObject, MTKViewDelegate {
     func advance(dt: Float) {
         guard dt > 0 else { return }
 
-        let level = currentLevel()
-        surge *= exp(-dt / 0.7)
-        surge = max(surge, level * 0.85)
+        let target = mode == .recording ? currentLevel() : 0
+        if target > surge {
+            let attack = 1 - exp(-dt / 0.045)
+            surge += (target - surge) * attack
+        } else {
+            let release = 1 - exp(-dt / 0.15)
+            surge += (target - surge) * release
+        }
 
         if reducedMotion {
             introClock = 1
@@ -320,15 +339,15 @@ final class CrystalRenderer: NSObject, MTKViewDelegate {
 
         introClock = min(1, introClock + dt / 2.2)
 
-        let pace = 1 + surge * 0.6
+        let pace = 1 + surge * 2.2
         let step = dt * settings.speed * 2 * pace
         rimTime += step
-        dustTime += dt * settings.dustSpeed * (1 + surge * 0.4)
-        swayClock += dt * settings.dustSpeed
+        dustTime += dt * settings.dustSpeed * (1 + surge * 3.2)
+        swayClock += dt * settings.dustSpeed * (1 + surge * 2.0)
 
-        let crackleNow = min(1.5, max(0, settings.crackle + surge * 0.5))
+        let crackleNow = min(2.0, max(0, settings.crackle + surge * 1.4))
         if settings.sparks > 0.01, introClock > 0.55 {
-            nextArc -= step * settings.sparks * 2 * (0.6 + crackleNow * 0.6)
+            nextArc -= step * (settings.sparks + surge * 1.1) * 2 * (0.6 + crackleNow * 0.6)
             if nextArc <= 0 {
                 // The WebGL component's heat-driven branch is inert here
                 // (interactive is false); consume its random value to keep
@@ -339,8 +358,8 @@ final class CrystalRenderer: NSObject, MTKViewDelegate {
                 let angle: Float = branch < 0.7
                     ? Float.pi / 2 + Float(offset - 0.5) * 1.5
                     : Float(offset) * 2 * Float.pi
-                spawnArc(angle: angle, strength: 0.8 + surge * 0.4)
-                nextArc = 0.15 + Float(arcRNG.next()) * 0.6
+                spawnArc(angle: angle, strength: 0.65 + surge * 1.1)
+                nextArc = max(0.06, 0.16 + Float(arcRNG.next()) * 0.50 - surge * 0.14)
             }
         }
 
@@ -385,7 +404,10 @@ final class CrystalRenderer: NSObject, MTKViewDelegate {
         guard let scene = ensureSceneTexture(size: drawableSize) else { return false }
         let width = Float(viewport.width)
         let height = Float(viewport.height)
-        let radius = max(8, settings.size * min(width, height) / 2)
+        // Keep the contour nearly fixed while speaking; louder input should add
+        // brightness, not push the glow into the viewport/clip edge.
+        let voiceScale: Float = mode == .recording ? (1 + surge * 0.08) : 1
+        let radius = max(8, settings.size * min(width, height) / 2 * voiceScale)
         let center = SIMD2<Float>(width / 2, height / 2)
 
         let presence = CrystalSimulation.easeOut(CrystalSimulation.smooth(0, 0.42, introClock))
@@ -404,10 +426,10 @@ final class CrystalRenderer: NSObject, MTKViewDelegate {
         field.frame = frameValue.truncatingRemainder(dividingBy: 100_000)
         field.bins = min(900, max(240, (Float.pi * 2 * radius / 2.6).rounded()))
         field.strands = Float(settings.strands)
-        field.crackle = min(1, max(0, settings.crackle)) + surge * 0.5 + charge
-        field.flares = min(1, max(0, settings.flares))
-        field.glow = min(2, max(0, settings.glow)) * (1 + surge * 0.5 + charge)
-        field.haze = min(2, max(0, settings.haze))
+        field.crackle = min(1.35, max(0, settings.crackle) + surge * 1.10 + charge)
+        field.flares = min(1.15, max(0, settings.flares) + surge * 0.85)
+        field.glow = min(2.4, max(0, settings.glow) * (1 + surge * 2.10 + charge))
+        field.haze = min(2.2, max(0, settings.haze) * (1 + surge * 1.00))
         field.fill = min(1, max(0, settings.fill))
         field.presence = presence
         field.unfold = unfold
@@ -437,7 +459,7 @@ final class CrystalRenderer: NSObject, MTKViewDelegate {
         dust.dpr = dpr
         dust.depth = min(1, max(0, settings.depth))
         dust.twinkle = min(1, max(0, settings.twinkle))
-        dust.pointScale = max(1, radius / 491)
+        dust.pointScale = max(0.52, min(1.35, radius / 92)) * (1 + surge * 0.55)
         dust.reveal = CrystalSimulation.smooth(0.18, 1, introClock)
         dust.encode = 1
         dust.shape = Float(settings.shape)

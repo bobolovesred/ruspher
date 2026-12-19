@@ -9,17 +9,124 @@ import Carbon.HIToolbox
 /// ignore the change. The AX paths therefore verify the field value and only
 /// report success when the value actually changed.
 enum TextInserter {
+    private static var lastInsertAt: Date?
+    private static var lastInsertPID: pid_t?
+    private static var lastInsertChar: Character?
 
     @discardableResult
-    static func insert(_ text: String) -> Bool {
+    static func insert(
+        _ text: String,
+        autoSpace: Bool = true,
+        smartCase: Bool = true,
+        protectedTerms: [String] = []
+    ) -> Bool {
         guard !text.isEmpty else { return true }
         guard isAccessibilityTrusted() else {
             Log.write("insert: accessibility not granted")
             return false
         }
-        if insertViaAccessibility(text) { return true }
+
+        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let axOutcome = insertViaAccessibility(
+            text,
+            autoSpace: autoSpace,
+            smartCase: smartCase,
+            protectedTerms: protectedTerms
+        )
+        if axOutcome.inserted {
+            recordInsertion(axOutcome.text, pid: frontPID)
+            return true
+        }
+
+        var clipboardText = axOutcome.text
+        if autoSpace, !axOutcome.inspectedContext,
+           let frontPID,
+           let lastPID = lastInsertPID, lastPID == frontPID,
+           let lastAt = lastInsertAt, Date().timeIntervalSince(lastAt) < 12 {
+            if smartCase {
+                clipboardText = applySmartCase(
+                    clipboardText,
+                    precedingNonSpace: lastInsertChar,
+                    protectedTerms: protectedTerms
+                )
+            }
+            clipboardText = applyAutoSpace(clipboardText, preceding: lastInsertChar, following: nil)
+        }
+
         Log.write("insert: falling back to clipboard")
-        return pasteViaClipboard(text)
+        let pasted = pasteViaClipboard(
+            clipboardText,
+            verifyElement: axOutcome.element,
+            valueBefore: axOutcome.valueBefore
+        )
+        if pasted {
+            recordInsertion(clipboardText, pid: frontPID)
+        }
+        return pasted
+    }
+
+    private static func recordInsertion(_ text: String, pid: pid_t?) {
+        lastInsertAt = Date()
+        lastInsertPID = pid
+        lastInsertChar = text.last
+    }
+
+    static func applySmartCase(
+        _ text: String,
+        precedingNonSpace: Character?,
+        protectedTerms: [String] = []
+    ) -> String {
+        guard let precedingNonSpace, let first = text.first, first.isUppercase else {
+            return text
+        }
+        let sentenceEnders: Set<Character> = [".", "!", "?", "…", ":", "\n", "\r"]
+        if sentenceEnders.contains(precedingNonSpace) {
+            return text
+        }
+
+        let firstWord = String(text.prefix { $0.isLetter || $0.isNumber || $0 == "'" || $0 == "’" })
+        if firstWord.count > 1, firstWord.dropFirst().contains(where: \.isUppercase) {
+            return text
+        }
+        let englishI: Set<String> = ["I", "I'm", "I've", "I'll", "I'd", "I’m", "I’ve", "I’ll", "I’d"]
+        if englishI.contains(firstWord) {
+            return text
+        }
+        for term in protectedTerms where !term.isEmpty {
+            if text.hasPrefix(term) {
+                return text
+            }
+        }
+
+        return first.lowercased() + text.dropFirst()
+    }
+
+    static func applyAutoSpace(_ text: String, preceding: Character?, following: Character?) -> String {
+        guard let first = text.first, let last = text.last else { return text }
+
+        let openingDelimiters: Set<Character> = ["(", "[", "{", "«", "\"", "'", "“", "‘", "/", "-", "–", "—"]
+        let attachingPunctuation: Set<Character> = [",", ".", "!", "?", ":", ";", ")", "]", "}", "»", "…", "-", "–", "—"]
+
+        var result = text
+        if let preceding,
+           !preceding.isWhitespace,
+           !preceding.isNewline,
+           !openingDelimiters.contains(preceding),
+           !first.isWhitespace,
+           !first.isNewline,
+           !attachingPunctuation.contains(first) {
+            result = " " + result
+        }
+
+        if let following,
+           (following.isLetter || following.isNumber),
+           !last.isWhitespace,
+           !last.isNewline,
+           !openingDelimiters.contains(last) {
+            result += " "
+        }
+
+        return result
     }
 
     static func copyToClipboard(_ text: String) {
@@ -52,11 +159,94 @@ enum TextInserter {
         return elementAttribute(appElement, kAXFocusedUIElementAttribute as CFString)
     }
 
-    private static func insertViaAccessibility(_ text: String) -> Bool {
+    private struct AXInsertOutcome {
+        let inserted: Bool
+        let text: String
+        let inspectedContext: Bool
+        var element: AXUIElement? = nil
+        var valueBefore: String? = nil
+    }
+
+    /// Chromium/Electron/web apps accept AX writes and apply them asynchronously
+    /// in the renderer process. Polling briefly avoids falsely treating a pending
+    /// write as ignored and firing a second AXValue write or a third Cmd+V paste.
+    private static func waitForValueChange(
+        element: AXUIElement,
+        from valueBefore: String,
+        timeout: TimeInterval = 0.12
+    ) -> (changed: Bool, valueAfter: String?, elapsedMs: Int) {
+        let start = CFAbsoluteTimeGetCurrent()
+        var lastValue = stringAttribute(element, kAXValueAttribute as CFString)
+        if let lastValue, lastValue != valueBefore {
+            return (true, lastValue, 0)
+        }
+
+        let deadline = start + timeout
+        while CFAbsoluteTimeGetCurrent() < deadline {
+            usleep(10_000)
+            lastValue = stringAttribute(element, kAXValueAttribute as CFString)
+            if let lastValue, lastValue != valueBefore {
+                let elapsed = Int(((CFAbsoluteTimeGetCurrent() - start) * 1000).rounded())
+                return (true, lastValue, elapsed)
+            }
+        }
+        let elapsed = Int(((CFAbsoluteTimeGetCurrent() - start) * 1000).rounded())
+        return (false, lastValue, elapsed)
+    }
+
+    private static func surroundingCharacters(
+        in value: String,
+        selection: NSRange
+    ) -> (preceding: Character?, precedingNonSpace: Character?, following: Character?) {
+        let ns = value as NSString
+        guard selection.location >= 0,
+              selection.location + selection.length <= ns.length else {
+            return (nil, nil, nil)
+        }
+
+        var preceding: Character?
+        var precedingNonSpace: Character?
+        if selection.location > 0,
+           let prefixRange = Range(NSRange(location: 0, length: selection.location), in: value),
+           prefixRange.upperBound > value.startIndex {
+            let prevIndex = value.index(before: prefixRange.upperBound)
+            preceding = value[prevIndex]
+
+            var idx = prevIndex
+            while true {
+                let ch = value[idx]
+                if ch.isNewline || !ch.isWhitespace {
+                    precedingNonSpace = ch
+                    break
+                }
+                if idx == value.startIndex { break }
+                idx = value.index(before: idx)
+            }
+        }
+
+        let endLocation = selection.location + selection.length
+        var following: Character?
+        if endLocation < ns.length,
+           let suffixRange = Range(NSRange(location: endLocation, length: ns.length - endLocation), in: value),
+           suffixRange.lowerBound < value.endIndex {
+            following = value[suffixRange.lowerBound]
+        }
+
+        return (preceding, precedingNonSpace, following)
+    }
+
+    private static func insertViaAccessibility(
+        _ text: String,
+        autoSpace: Bool,
+        smartCase: Bool,
+        protectedTerms: [String]
+    ) -> AXInsertOutcome {
         guard let element = focusedElement() else {
             Log.write("insert target: no focused element")
-            return false
+            return AXInsertOutcome(inserted: false, text: text, inspectedContext: false)
         }
+        // Prevent a sluggish or hung target app from freezing the main thread.
+        AXUIElementSetMessagingTimeout(element, 0.8)
 
         let role = stringAttribute(element, kAXRoleAttribute as CFString) ?? "?"
         let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
@@ -66,57 +256,144 @@ enum TextInserter {
         // both safer and more likely to work there.
         guard textRoles.contains(role) else {
             Log.write("insert: focused element is not a text field")
-            return false
+            return AXInsertOutcome(inserted: false, text: text, inspectedContext: false)
         }
 
         let valueBefore = stringAttribute(element, kAXValueAttribute as CFString)
+        let selectedBefore = stringAttribute(element, kAXSelectedTextAttribute as CFString)
 
-        // Only touch AXSelectedText when the app admits it is settable. Qt apps
-        // (Telegram) report success for the write but silently ignore it.
-        if isSettable(element, kAXSelectedTextAttribute as CFString) {
-            if AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success {
-                Log.write("insert: ax selectedText")
-                return true
+        var payload = text
+        var inspectedContext = false
+        var resolvedSelection: NSRange?
+        if let current = valueBefore {
+            var selection = NSRange(location: (current as NSString).length, length: 0)
+            if let range = selectedRange(element) {
+                selection = NSRange(location: range.location, length: range.length)
             }
-            Log.write("insert: ax selectedText failed")
+            resolvedSelection = selection
+            let context = surroundingCharacters(in: current, selection: selection)
+            if smartCase {
+                payload = applySmartCase(
+                    payload,
+                    precedingNonSpace: context.precedingNonSpace,
+                    protectedTerms: protectedTerms
+                )
+            }
+            if autoSpace {
+                payload = applyAutoSpace(payload, preceding: context.preceding, following: context.following)
+            }
+            inspectedContext = true
+        }
+
+        // Only touch AXSelectedText when the app admits it is settable. Some apps
+        // (e.g. Qt/Telegram) report success for the write but silently ignore it,
+        // so verify AXValue changed (polling briefly for async web/Electron apps).
+        if isSettable(element, kAXSelectedTextAttribute as CFString) {
+            if AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, payload as CFString) == .success {
+                if let valueBefore {
+                    if selectedBefore == payload {
+                        Log.write("insert: ax selectedText (replaced identical selection)")
+                        return AXInsertOutcome(inserted: true, text: payload, inspectedContext: inspectedContext)
+                    }
+                    let check = waitForValueChange(element: element, from: valueBefore)
+                    if check.changed {
+                        let suffix = check.elapsedMs > 0 ? " (async \(check.elapsedMs)ms)" : ""
+                        Log.write("insert: ax selectedText\(suffix)")
+                        return AXInsertOutcome(inserted: true, text: payload, inspectedContext: inspectedContext)
+                    }
+                    if check.valueAfter != nil {
+                        Log.write("insert: ax selectedText ignored (value unchanged after \(check.elapsedMs)ms)")
+                    } else {
+                        Log.write("insert: ax selectedText unverifiable (AXValue disappeared)")
+                    }
+                } else {
+                    Log.write("insert: ax selectedText unverifiable (no AXValue)")
+                }
+            } else {
+                Log.write("insert: ax selectedText failed")
+            }
         } else {
             Log.write("insert: ax selectedText not settable")
         }
 
-        // Fallback: splice into the whole value at the current selection.
-        guard isSettable(element, kAXValueAttribute as CFString), let current = valueBefore else {
-            Log.write("insert: ax value unavailable")
-            return false
+        // Re-check before falling back to AXValue: if the async AXSelectedText
+        // write landed just after our wait, abort to avoid a duplicate insert.
+        if let valueBefore,
+           let valueNow = stringAttribute(element, kAXValueAttribute as CFString),
+           valueNow != valueBefore {
+            Log.write("insert: ax selectedText applied late; skipping ax value")
+            return AXInsertOutcome(inserted: true, text: payload, inspectedContext: inspectedContext)
         }
 
-        var selection = NSRange(location: (current as NSString).length, length: 0)
-        if let range = selectedRange(element) {
-            selection = NSRange(location: range.location, length: range.length)
+        // Fallback: splice into the whole value at the current selection.
+        guard isSettable(element, kAXValueAttribute as CFString),
+              let current = valueBefore,
+              let selection = resolvedSelection else {
+            Log.write("insert: ax value unavailable")
+            return AXInsertOutcome(
+                inserted: false,
+                text: payload,
+                inspectedContext: inspectedContext,
+                element: element,
+                valueBefore: valueBefore
+            )
         }
 
         let ns = current as NSString
         guard selection.location >= 0,
               selection.location + selection.length <= ns.length else {
-            return false
+            return AXInsertOutcome(
+                inserted: false,
+                text: payload,
+                inspectedContext: inspectedContext,
+                element: element,
+                valueBefore: valueBefore
+            )
         }
 
-        let updated = ns.replacingCharacters(in: selection, with: text)
+        let updated = ns.replacingCharacters(in: selection, with: payload)
         guard AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, updated as CFString) == .success else {
             Log.write("insert: ax value failed")
-            return false
+            return AXInsertOutcome(
+                inserted: false,
+                text: payload,
+                inspectedContext: inspectedContext,
+                element: element,
+                valueBefore: valueBefore
+            )
         }
 
-        if let valueAfter = stringAttribute(element, kAXValueAttribute as CFString), valueAfter != updated {
-            Log.write("insert: ax value ignored (value mismatch)")
-            return false
+        // Only treat AXValue as ignored if the field did not change at all even
+        // after a short async window; web/Electron editors both normalize
+        // whitespace and apply AX mutations asynchronously.
+        if updated != current {
+            let check = waitForValueChange(element: element, from: current)
+            if !check.changed, check.valueAfter == current {
+                Log.write("insert: ax value ignored (value unchanged after \(check.elapsedMs)ms)")
+                return AXInsertOutcome(
+                    inserted: false,
+                    text: payload,
+                    inspectedContext: inspectedContext,
+                    element: element,
+                    valueBefore: valueBefore
+                )
+            }
+            if check.elapsedMs > 0 {
+                Log.write("insert: ax value (async \(check.elapsedMs)ms)")
+                var caret = CFRange(location: selection.location + (payload as NSString).length, length: 0)
+                if let axRange = AXValueCreate(.cfRange, &caret) {
+                    AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, axRange)
+                }
+                return AXInsertOutcome(inserted: true, text: payload, inspectedContext: inspectedContext)
+            }
         }
 
-        var caret = CFRange(location: selection.location + (text as NSString).length, length: 0)
+        var caret = CFRange(location: selection.location + (payload as NSString).length, length: 0)
         if let axRange = AXValueCreate(.cfRange, &caret) {
             AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, axRange)
         }
         Log.write("insert: ax value")
-        return true
+        return AXInsertOutcome(inserted: true, text: payload, inspectedContext: inspectedContext)
     }
 
     // MARK: - Clipboard paste
@@ -151,7 +428,11 @@ enum TextInserter {
         pasteboard.writeObjects(items)
     }
 
-    private static func pasteViaClipboard(_ text: String) -> Bool {
+    private static func pasteViaClipboard(
+        _ text: String,
+        verifyElement: AXUIElement? = nil,
+        valueBefore: String? = nil
+    ) -> Bool {
         // Secure Input blocks synthetic keyboard events. Keep the dictated text
         // in the clipboard so the user can paste it manually.
         if IsSecureEventInputEnabled() {
@@ -167,19 +448,34 @@ enum TextInserter {
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
 
+        let restoreClipboard = {
+            if pasteboard.string(forType: .string) == text {
+                if saved.items.isEmpty, let savedString {
+                    pasteboard.clearContents()
+                    pasteboard.setString(savedString, forType: .string)
+                } else {
+                    restore(saved, to: pasteboard)
+                }
+            }
+        }
+
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            // Final late-arrival guard: if an earlier async AX mutation flushed
+            // during the 80ms delay, skip Cmd+V to prevent duplicate insertion.
+            if let verifyElement,
+               let valueBefore,
+               let valueNow = stringAttribute(verifyElement, kAXValueAttribute as CFString),
+               valueNow != valueBefore {
+                Log.write("insert: ax applied late; skipping clipboard paste")
+                restoreClipboard()
+                return
+            }
+
             let posted = postCommandV()
             Log.write("insert: clipboard paste posted=\(posted)")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 // Only restore if nothing else has replaced our text.
-                if pasteboard.string(forType: .string) == text {
-                    if saved.items.isEmpty, let savedString {
-                        pasteboard.clearContents()
-                        pasteboard.setString(savedString, forType: .string)
-                    } else {
-                        restore(saved, to: pasteboard)
-                    }
-                }
+                restoreClipboard()
             }
         }
         return true

@@ -2,7 +2,15 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-CONFIG="${1:-release}"
+CONFIG="release"
+INSTALL=0
+for arg in "$@"; do
+  case "$arg" in
+    --install) INSTALL=1 ;;
+    debug|release) CONFIG="$arg" ;;
+    *) echo "Unknown option: $arg" >&2; exit 1 ;;
+  esac
+done
 APP_NAME="Ruspher"
 APP="dist/${APP_NAME}.app"
 
@@ -72,3 +80,11 @@ fi
 codesign --force --sign "${SIGN_ID}" "${APP}" >/dev/null
 
 echo "==> done: ${APP}"
+
+if [[ "${INSTALL}" -eq 1 ]]; then
+  echo "==> installing to /Applications/${APP_NAME}.app"
+  pkill -x "${APP_NAME}" 2>/dev/null || true
+  rm -rf "/Applications/${APP_NAME}.app"
+  ditto "${APP}" "/Applications/${APP_NAME}.app"
+  echo "==> installed: /Applications/${APP_NAME}.app"
+fi

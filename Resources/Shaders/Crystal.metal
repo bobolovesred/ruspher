@@ -167,9 +167,9 @@ fragment float4 fieldFragment(
     }
 
     float dr = r - R;
-    float halo = 1.0 - smoothstep(R * 0.05, R * 0.105, abs(dr - R * 0.0213));
-    col += u.rimDeep * 0.18 * halo * topDim * u.glow * u.bloom;
-    col += u.rim * 0.12 * bell(dr + R * 0.0383, R * 0.032) * u.glow * u.bloom;
+    float halo = 1.0 - smoothstep(R * 0.035, R * 0.078, abs(dr - R * 0.0213));
+    col += u.rimDeep * 0.26 * halo * topDim * u.glow * u.bloom;
+    col += u.rim * 0.16 * bell(dr + R * 0.0383, R * 0.026) * u.glow * u.bloom;
     col += u.rim * 0.32 * bell(dr, max(R * 0.0117, u.line)) * u.presence * u.unfold;
 
     float d0 = theta - u.heat.x + PI;
@@ -177,9 +177,9 @@ fragment float4 fieldFragment(
     float delta = d0 - PI;
     float heat = u.heat.z * u.heat.y * exp(-delta * delta / 0.3);
     float crackle = u.crackle + heat * 0.9;
-    float amp = R * 0.016 * (0.3 + 1.4 * crackle) * u.unfold;
-    float jitterAmp = R * 0.0048 * (0.3 + 1.4 * u.crackle) * u.unfold * (1.0 + heat * 0.3);
-    float flareAmp = R * 0.064 * (0.4 + 1.2 * crackle) * u.flares * 1.6 * u.unfold;
+    float amp = R * (0.012 + 0.036 * crackle) * u.unfold;
+    float jitterAmp = R * (0.004 + 0.009 * u.crackle) * u.unfold * (1.0 + heat * 0.3);
+    float flareAmp = R * (0.030 + 0.052 * crackle) * u.flares * 1.35 * u.unfold;
 
     if (abs(dr) < amp * 2.0 + flareAmp + R * 0.3) {
         float binStep = TAU / u.bins;
@@ -226,8 +226,8 @@ fragment float4 fieldFragment(
             float dw = abs(r - rc - flare);
             float dm = abs(r - rc - flare * 0.6);
             float dn = abs(r - rc - flare * 0.25);
-            float3 glow = u.rimDeep * (0.07 * bell(dw, R * 0.09) + 0.16 * bell(dw, R * 0.05));
-            glow += u.rimMid * 0.28 * bell(dm, R * 0.027) + u.rim * 0.38 * bell(dn, R * 0.013);
+            float3 glow = u.rimDeep * (0.05 * bell(dw, R * 0.066) + 0.19 * bell(dw, R * 0.04));
+            glow += u.rimMid * 0.35 * bell(dm, R * 0.023) + u.rim * 0.48 * bell(dn, R * 0.011);
             col += glow * gain * topDim * u.glow * u.bloom * (1.0 + heat * 1.4);
         }
     }
@@ -403,7 +403,9 @@ fragment float4 dustFragment(
         float2 c = clamp(halfSize - abs(q) + 0.5, float2(0.0), float2(1.0));
         cover = c.x * c.y;
     } else {
-        cover = clamp(halfSize - length(q) + 0.5, 0.0, 1.0);
+        float dist = length(q) / (halfSize + 0.55);
+        float core = clamp(1.0 - dist, 0.0, 1.0);
+        cover = pow(core, 1.35);
     }
     if (cover <= 0.0) {
         discard_fragment();
@@ -414,8 +416,8 @@ fragment float4 dustFragment(
 // MARK: - Composite pass
 
 float3 soften(float3 x) {
-    float3 over = max(x - 0.6, float3(0.0));
-    return min(x, float3(0.6)) + 0.4 * (1.0 - exp(-over / 0.4));
+    float3 over = max(x - 0.68, float3(0.0));
+    return min(x, float3(0.68)) + 0.32 * (1.0 - exp(-over / 0.45));
 }
 
 fragment float4 compositeFragment(
@@ -439,7 +441,7 @@ fragment float4 compositeFragment(
         return float4(tint * core + ink * cover * (1.0 - core), core + cover * (1.0 - core));
     }
 
-    light += float3(max(peak - 1.8, 0.0) * 0.25);
+    light += float3(max(peak - 2.2, 0.0) * 0.09);
     float3 shown = soften(light);
     return float4(shown, max(shown.r, max(shown.g, shown.b)));
 }

@@ -1,11 +1,13 @@
 import AppKit
 import AVFoundation
+import Combine
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let state = AppState()
     private let history = HistoryStore()
     private let recorder = AudioRecorder()
+    private let ducker = AudioDucker()
     private let engine = TranscriptionEngine()
     private let overlay = OverlayController()
     private let hotkey = HotkeyMonitor()
@@ -13,17 +15,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private var statusItem: NSStatusItem?
     private var modelStatusItem: NSMenuItem?
+    private var modelSubmenu: NSMenu?
     private var copyLastItem: NSMenuItem?
     private var settingsWindow: NSWindow?
     private var onboardingWindow: NSWindow?
     private var permissionTimer: Timer?
     private var previewTimer: Timer?
+    private var cancellables: Set<AnyCancellable> = []
 
     private var lastTranscript: String = ""
     private var isLoadingModel = false
     private var recordingAppName = "—"
     private var recordingStartedAt: Date?
     private var recordingLimitWork: DispatchWorkItem?
+    private var silenceHintWork: DispatchWorkItem?
+    private var heardVoiceInRecording = false
     private var hitRecordingLimit = false
 
     private enum Phase { case idle, recording, transcribing }
@@ -96,30 +102,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let menu = NSMenu()
 
-        let dictate = NSMenuItem(title: "Диктовать (правый ⌥ или ⌃⌥Space)", action: #selector(toggleDictation), keyEquivalent: "")
+        let dictate = NSMenuItem(title: "Диктовать", action: #selector(toggleDictation), keyEquivalent: " ")
+        dictate.keyEquivalentModifierMask = [.control, .option]
+        dictate.image = menuSymbol("mic.fill")
         dictate.target = self
         menu.addItem(dictate)
 
         menu.addItem(.separator())
 
         let settings = NSMenuItem(title: "Настройки…", action: #selector(openSettings), keyEquivalent: ",")
+        settings.image = menuSymbol("slider.horizontal.3")
         settings.target = self
         menu.addItem(settings)
 
         let historyItem = NSMenuItem(title: "История…", action: #selector(openHistory), keyEquivalent: "")
+        historyItem.image = menuSymbol("clock.arrow.circlepath")
         historyItem.target = self
         menu.addItem(historyItem)
 
+        let statsItem = NSMenuItem(title: "Статистика…", action: #selector(openStats), keyEquivalent: "")
+        statsItem.image = menuSymbol("chart.bar.xaxis")
+        statsItem.target = self
+        menu.addItem(statsItem)
+
         let copyLast = NSMenuItem(title: "Скопировать последнюю диктовку", action: #selector(copyLastTranscript), keyEquivalent: "")
+        copyLast.image = menuSymbol("doc.on.doc")
         copyLast.target = self
         copyLast.isEnabled = false
         menu.addItem(copyLast)
         copyLastItem = copyLast
 
+        menu.addItem(.separator())
+
         let modelItem = NSMenuItem(title: "Модель не загружена", action: nil, keyEquivalent: "")
-        modelItem.isEnabled = false
+        modelItem.image = menuSymbol("cpu")
+        let submenu = NSMenu()
+        modelItem.submenu = submenu
         menu.addItem(modelItem)
         modelStatusItem = modelItem
+        modelSubmenu = submenu
 
         menu.addItem(.separator())
 
@@ -129,6 +150,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         item.menu = menu
         statusItem = item
+    }
+
+    private func menuSymbol(_ name: String) -> NSImage? {
+        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+        image?.isTemplate = true
+        return image
     }
 
     private func updateStatusIcon(_ overlayState: OverlayState) {
@@ -148,6 +176,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Design previews must not steal the global hotkey from the real app.
         if isPreviewing { return }
 
+        hotkey.triggerKey = state.triggerKey
+        state.$triggerKey
+            .dropFirst()
+            .sink { [weak self] key in
+                self?.hotkey.triggerKey = key
+                Log.write("trigger key changed to \(key.rawValue)")
+            }
+            .store(in: &cancellables)
+
         hotkey.onPress = { [weak self] in
             Log.write("hotkey press")
             self?.beginDictation()
@@ -156,9 +193,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Log.write("hotkey release")
             self?.endDictation()
         }
+        hotkey.onHandsFreeLock = { [weak self] in
+            guard let self, self.phase == .recording else { return }
+            Log.write("hotkey hands-free lock")
+            self.haptic(.levelChange)
+        }
         hotkey.onCancel = { [weak self] in
+            guard let self, self.cancelDictation() else { return false }
             Log.write("hotkey cancel")
-            self?.cancelDictation()
+            return true
         }
         hotkey.start()
 
@@ -173,11 +216,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         recorder.onLevel = { [weak self] level in
             guard let self, self.phase == .recording else { return }
             self.overlay.model.pushLevel(level)
+            if level > 0.04 {
+                self.heardVoiceInRecording = true
+                if self.overlay.model.micSilentWarning {
+                    self.overlay.model.micSilentWarning = false
+                }
+            }
         }
         recorder.onError = { [weak self] message in
             guard let self else { return }
             self.recordingLimitWork?.cancel()
             self.recordingLimitWork = nil
+            self.silenceHintWork?.cancel()
+            self.silenceHintWork = nil
+            self.overlay.model.micSilentWarning = false
+            self.ducker.restore()
+            self.hotkey.resetLock()
             self.phase = .idle
             self.overlay.message(message, autoHide: 2.5)
         }
@@ -193,7 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let trusted = TextInserter.isAccessibilityTrusted(prompt: true)
         state.axTrusted = trusted
-        if !trusted {
+        if !trusted, UserDefaults.standard.bool(forKey: "didCompleteOnboarding"), !isPreviewing {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
                 self?.showSettings()
                 self?.promptAccessibility()
@@ -243,34 +297,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: - Model
 
     private func prepareModel() {
-        guard ModelManager.shared.isModelPresent else {
+        state.syncModelsFromManager()
+        let active = ModelManager.shared.activeModel
+        guard ModelManager.shared.isPresent(active) else {
             state.modelReady = false
             state.statusText = "Модель не скачана"
             refreshMenu()
             return
         }
-        loadModel(at: ModelManager.shared.modelURL)
+        loadModel(active, notify: false)
     }
 
-    private func loadModel(at url: URL) {
+    private func selectAndLoadModel(_ preset: ModelPreset, notify: Bool) {
+        guard phase == .idle else {
+            overlay.message("Закончите диктовку", autoHide: 1.8)
+            return
+        }
+        guard !isLoadingModel else {
+            overlay.message("Модель загружается", autoHide: 1.8)
+            return
+        }
+        ModelManager.shared.activeModelID = preset.id
+        state.syncModelsFromManager()
+
+        guard ModelManager.shared.isPresent(preset) else {
+            state.modelReady = false
+            state.statusText = "Модель не скачана"
+            refreshMenu()
+            return
+        }
+        loadModel(preset, notify: notify)
+    }
+
+    private func loadModel(_ preset: ModelPreset, notify: Bool) {
         guard !isLoadingModel else { return }
         isLoadingModel = true
-        state.statusText = "Загружаю модель…"
+        state.modelLoading = true
+        state.lastError = nil
+        state.statusText = "Загружаю \(preset.name)…"
         state.modelReady = false
         refreshMenu()
 
-        engine.loadModel(at: url.path) { [weak self] success in
+        let url = ModelManager.shared.url(for: preset)
+        engine.loadModel(at: url.path) { [weak self] result in
             guard let self else { return }
             self.isLoadingModel = false
-            Log.write("model load success=\(success)")
-            self.state.modelReady = success
-            self.state.statusText = success ? "Модель готова" : "Ошибка загрузки модели"
-            self.refreshMenu()
-            if !success {
-                self.state.lastError = "Не удалось открыть \(url.lastPathComponent)"
+            self.state.modelLoading = false
+            switch result {
+            case .success(let arch):
+                Log.write("model load success name=\(preset.name) arch=\(arch)")
+                self.state.modelReady = true
+                self.state.loadedArch = arch
+                self.state.statusText = "Модель готова"
+                self.overlay.model.accentHex = preset.accentHex
+                self.refreshMenu()
+                if notify {
+                    self.overlay.message("\(preset.name) готова", autoHide: 1.6)
+                } else {
+                    self.showFirstRunHintIfNeeded()
+                }
+            case .failure(let error):
+                Log.write("model load failed name=\(preset.name) error=\(error)")
+                self.state.modelReady = false
+                self.state.loadedArch = nil
+                self.state.statusText = "Ошибка загрузки модели"
+                self.state.lastError = "\(preset.name): \(error.localizedDescription)"
+                self.refreshMenu()
                 self.overlay.message("Ошибка модели", autoHide: 2.5)
-            } else {
-                self.showFirstRunHintIfNeeded()
             }
         }
     }
@@ -280,41 +373,159 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard !UserDefaults.standard.bool(forKey: key) else { return }
         UserDefaults.standard.set(true, forKey: key)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            self?.overlay.message("Правый ⌥", autoHide: 3.5)
+            guard let self else { return }
+            self.overlay.message(self.state.triggerKey.shortLabel, autoHide: 3.5)
         }
     }
 
-    private func downloadModel() {
+    private func downloadModel(_ preset: ModelPreset? = nil) {
+        let target = preset ?? state.activeModel
         guard !state.modelDownloading else { return }
         state.modelDownloading = true
+        state.downloadingModelID = target.id
         state.downloadProgress = 0
         state.lastError = nil
-        state.statusText = "Скачиваю модель…"
-
-        ModelManager.shared.onProgress = { [weak self] progress in
-            self?.state.downloadProgress = progress
+        if target.id == state.activeModelID {
+            state.statusText = "Скачиваю \(target.name)…"
         }
-        ModelManager.shared.onFinish = { [weak self] result in
+        refreshMenu()
+
+        ModelManager.shared.onProgress = { [weak self] modelID, progress in
+            guard let self, self.state.downloadingModelID == modelID else { return }
+            self.state.downloadProgress = progress
+        }
+        ModelManager.shared.onFinish = { [weak self] modelID, result in
             guard let self else { return }
             self.state.modelDownloading = false
+            self.state.downloadingModelID = nil
+            self.state.syncModelsFromManager()
+            let finished = self.state.models.first(where: { $0.id == modelID }) ?? target
+
             switch result {
-            case .success(let url):
-                self.state.statusText = "Скачано, загружаю…"
-                self.loadModel(at: url)
+            case .success:
+                self.selectAndLoadModel(finished, notify: true)
             case .failure(let error):
-                self.state.statusText = "Ошибка скачивания"
-                self.state.lastError = error.localizedDescription
+                if (error as NSError).code == NSURLErrorCancelled {
+                    self.state.statusText = self.state.modelReady ? "Модель готова" : "Загрузка отменена"
+                } else {
+                    if finished.id == self.state.activeModelID {
+                        self.state.statusText = "Ошибка скачивания"
+                    }
+                    self.state.lastError = error.localizedDescription
+                }
+                self.refreshMenu()
             }
         }
 
-        ModelManager.shared.download()
+        ModelManager.shared.download(model: target)
+    }
+
+    private func cancelDownload() {
+        ModelManager.shared.cancel()
+        state.modelDownloading = false
+        state.downloadingModelID = nil
+        state.downloadProgress = 0
+        state.statusText = state.modelReady ? "Модель готова" : "Загрузка отменена"
+        refreshMenu()
+    }
+
+    private func deleteModel(_ preset: ModelPreset) {
+        guard !isLoadingModel else { return }
+        guard !state.modelDownloading || state.downloadingModelID != preset.id else { return }
+        let wasActive = (preset.id == state.activeModelID)
+        ModelManager.shared.delete(preset)
+        state.syncModelsFromManager()
+        if wasActive {
+            prepareModel()
+        } else {
+            refreshMenu()
+        }
+    }
+
+    private func addCustomModel(name: String, urlString: String) {
+        state.lastError = nil
+        do {
+            let preset = try ModelManager.shared.addCustomModel(name: name, urlString: urlString)
+            state.customModelName = ""
+            state.customModelURL = ""
+            state.syncModelsFromManager()
+            if ModelManager.shared.isPresent(preset) {
+                selectAndLoadModel(preset, notify: true)
+            } else {
+                downloadModel(preset)
+            }
+        } catch {
+            state.lastError = error.localizedDescription
+        }
+    }
+
+    private func importLocalModel() {
+        let panel = NSOpenPanel()
+        panel.title = "Выберите файл модели (.gguf или .bin)"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Выбрать"
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let ext = url.pathExtension.lowercased()
+        guard ext == "gguf" || ext == "bin" else {
+            state.lastError = "Поддерживаются файлы .gguf и .bin"
+            return
+        }
+
+        do {
+            let preset = try ModelManager.shared.importLocalModel(from: url)
+            state.lastError = nil
+            state.syncModelsFromManager()
+            selectAndLoadModel(preset, notify: true)
+        } catch {
+            state.lastError = error.localizedDescription
+        }
     }
 
     private func refreshMenu() {
+        let active = state.activeModel
         modelStatusItem?.title = state.modelReady
-            ? "GigaAM-v4 · готова"
+            ? "\(active.name) · готова"
             : state.statusText
+        modelStatusItem?.image = menuSymbol(state.modelReady ? "checkmark.circle" : "cpu")
         copyLastItem?.isEnabled = !lastTranscript.isEmpty
+
+        guard let submenu = modelSubmenu else { return }
+        submenu.removeAllItems()
+
+        for preset in state.models {
+            let downloaded = ModelManager.shared.isPresent(preset)
+            let isActive = preset.id == active.id
+            let title = downloaded ? preset.name : "\(preset.name) (скачать)"
+            let item = NSMenuItem(title: title, action: #selector(selectModelFromMenu(_:)), keyEquivalent: "")
+            item.representedObject = preset.id
+            item.target = self
+            item.state = isActive ? .on : .off
+            item.isEnabled = !isLoadingModel && !state.modelDownloading
+            submenu.addItem(item)
+        }
+
+        submenu.addItem(.separator())
+
+        let manage = NSMenuItem(title: "Управление моделями…", action: #selector(openModels), keyEquivalent: "")
+        manage.image = menuSymbol("square.stack.3d.up")
+        manage.target = self
+        submenu.addItem(manage)
+    }
+
+    @objc private func selectModelFromMenu(_ sender: NSMenuItem) {
+        guard let modelID = sender.representedObject as? String,
+              let preset = state.models.first(where: { $0.id == modelID }) else { return }
+        if ModelManager.shared.isPresent(preset) {
+            selectAndLoadModel(preset, notify: true)
+        } else {
+            state.settingsSection = .models
+            showSettings()
+            downloadModel(preset)
+        }
     }
 
     @objc private func copyLastTranscript() {
@@ -343,10 +554,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Log.write("begin blocked: modelReady=false modelPresent=\(ModelManager.shared.isModelPresent) engineReady=\(engine.isReady)")
             if !ModelManager.shared.isModelPresent {
                 overlay.message("Нет модели", autoHide: 2)
+                state.settingsSection = .models
                 showSettings()
             } else if !engine.isReady {
                 overlay.message("Загрузка…", autoHide: 1.6)
-                loadModel(at: ModelManager.shared.modelURL)
+                loadModel(state.activeModel, notify: false)
             }
             return
         }
@@ -367,11 +579,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         haptic(.alignment)
         if state.playSound { NSSound(named: "Pop")?.play() }
 
+        overlay.model.accentHex = state.activeModel.accentHex
+        overlay.model.micSilentWarning = false
+        heardVoiceInRecording = false
         overlay.show(.recording, anchor: CaretLocator.caretRect())
-        recorder.start()
+        recorder.start(preferredDeviceUID: state.inputDeviceUID)
         if recorder.isRecording {
+            if state.duckAudio { ducker.duck() }
             scheduleRecordingLimit()
+            scheduleSilenceHint()
+        } else {
+            hotkey.resetLock()
         }
+    }
+
+    private func scheduleSilenceHint() {
+        silenceHintWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.phase == .recording, !self.heardVoiceInRecording else { return }
+            Log.write("mic silence hint shown")
+            self.overlay.model.micSilentWarning = true
+        }
+        silenceHintWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: work)
     }
 
     private func scheduleRecordingLimit() {
@@ -394,69 +624,99 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         phase = .transcribing
         recordingLimitWork?.cancel()
         recordingLimitWork = nil
+        silenceHintWork?.cancel()
+        silenceHintWork = nil
+        overlay.model.micSilentWarning = false
+        hotkey.resetLock()
+        ducker.restore()
 
-        let samples = recorder.stop()
+        let capture = recorder.stopRaw()
         let duration = Date().timeIntervalSince(recordingStartedAt ?? Date())
-        Log.write("stop recording samples=\(samples.count) duration=\(String(format: "%.1f", duration))")
-        haptic(.generic)
-        if state.playSound { NSSound(named: "Tink")?.play() }
+        Log.write("stop recording rawSamples=\(capture.samples.count) rate=\(Int(capture.sampleRate)) duration=\(String(format: "%.1f", duration))")
 
-        guard samples.count > 1_600 else {
+        // Ignore brief taps (< 250 ms), including the first tap of a double-tap.
+        guard capture.durationSeconds > 0.25 else {
             phase = .idle
             overlay.hide()
             return
         }
 
+        haptic(.generic)
+        if state.playSound { NSSound(named: "Tink")?.play() }
         overlay.show(.transcribing)
 
-        engine.transcribe(samples) { [weak self] result in
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let samples = AudioRecorder.resampleTo16kHz(capture)
             guard let self else { return }
-            switch result {
-            case .success(let text):
-                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else {
+            guard samples.count > 1_600 else {
+                DispatchQueue.main.async {
                     self.phase = .idle
-                    self.overlay.message("Тишина", autoHide: 1.4)
-                    return
-                }
-                let final = self.state.applyReplacements(to: trimmed)
-                Log.write("transcribed chars=\(final.count)")
-                self.lastTranscript = final
-                self.history.add(text: final, appName: self.recordingAppName, duration: duration)
-                self.refreshMenu()
-
-                let inserted = TextInserter.insert(final)
-                Log.write("inserted=\(inserted) axTrusted=\(TextInserter.isAccessibilityTrusted())")
-                if !inserted {
-                    TextInserter.copyToClipboard(final)
-                    self.overlay.message("Текст в буфере", autoHide: 2.5)
-                    self.phase = .idle
-                    return
-                }
-
-                self.phase = .idle
-                if self.hitRecordingLimit {
-                    let minutes = Int(AudioRecorder.maxRecordingSeconds / 60)
-                    self.overlay.message("Лимит записи \(minutes) мин", autoHide: 2.5)
-                } else {
                     self.overlay.hide()
                 }
-            case .failure(let error):
-                print("Ruspher: transcription failed: \(error)")
-                self.phase = .idle
-                self.overlay.message("Ошибка", autoHide: 2.2)
+                return
+            }
+
+            self.engine.transcribe(samples) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(let text):
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else {
+                        self.phase = .idle
+                        self.overlay.message("Тишина", autoHide: 1.4)
+                        return
+                    }
+                    let final = self.state.applyReplacements(to: trimmed)
+                    Log.write("transcribed chars=\(final.count)")
+                    self.lastTranscript = final
+                    self.history.add(text: final, appName: self.recordingAppName, duration: duration)
+                    self.refreshMenu()
+
+                    let inserted = TextInserter.insert(
+                        final,
+                        autoSpace: self.state.autoSpace,
+                        smartCase: self.state.smartCase,
+                        protectedTerms: self.state.protectedCapitalizedTerms
+                    )
+                    Log.write("inserted=\(inserted) axTrusted=\(TextInserter.isAccessibilityTrusted())")
+                    if !inserted {
+                        TextInserter.copyToClipboard(final)
+                        self.overlay.message("Текст в буфере", autoHide: 2.5)
+                        self.phase = .idle
+                        return
+                    }
+
+                    self.phase = .idle
+                    if self.hitRecordingLimit {
+                        let minutes = Int(AudioRecorder.maxRecordingSeconds / 60)
+                        self.overlay.message("Лимит записи \(minutes) мин", autoHide: 2.5)
+                    } else {
+                        self.overlay.hide()
+                    }
+                case .failure(let error):
+                    print("Ruspher: transcription failed: \(error)")
+                    self.phase = .idle
+                    self.overlay.message("Ошибка", autoHide: 2.2)
+                }
             }
         }
     }
 
-    private func cancelDictation() {
-        guard phase == .recording else { return }
+    @discardableResult
+    private func cancelDictation() -> Bool {
+        guard phase == .recording else { return false }
         recordingLimitWork?.cancel()
         recordingLimitWork = nil
+        silenceHintWork?.cancel()
+        silenceHintWork = nil
+        overlay.model.micSilentWarning = false
         hitRecordingLimit = false
+        hotkey.resetLock()
+        ducker.restore()
         recorder.cancel()
         overlay.hide()
         phase = .idle
+        return true
     }
 
     private func haptic(_ pattern: NSHapticFeedbackManager.FeedbackPattern) {
@@ -475,7 +735,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         showSettings()
     }
 
+    @objc private func openStats() {
+        state.settingsSection = .stats
+        showSettings()
+    }
+
+    @objc private func openModels() {
+        state.settingsSection = .models
+        showSettings()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        ducker.restore()
+    }
+
     @objc private func quit() {
+        ducker.restore()
         // ggml's Metal teardown asserts in static destructors; exit directly.
         Log.flush()
         fflush(stdout)
@@ -483,14 +758,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func showSettings() {
+        state.refreshInputDevices()
         if settingsWindow == nil {
             let view = SettingsRootView(
                 state: state,
                 history: history,
-                onDownload: { [weak self] in self?.downloadModel() },
+                onSelectModel: { [weak self] preset in self?.selectAndLoadModel(preset, notify: true) },
+                onDownloadModel: { [weak self] preset in self?.downloadModel(preset) },
+                onCancelDownload: { [weak self] in self?.cancelDownload() },
+                onDeleteModel: { [weak self] preset in self?.deleteModel(preset) },
+                onAddCustomModel: { [weak self] name, url in self?.addCustomModel(name: name, urlString: url) },
+                onImportLocalModel: { [weak self] in self?.importLocalModel() },
                 onReload: { [weak self] in
                     guard let self else { return }
-                    self.loadModel(at: ModelManager.shared.modelURL)
+                    self.loadModel(self.state.activeModel, notify: true)
                 },
                 onCheckPermissions: { [weak self] in self?.checkPermissions() },
                 onToggleLaunchAtLogin: { [weak self] enabled in
@@ -506,8 +787,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let controller = NSHostingController(rootView: view)
             let window = NSWindow(contentViewController: controller)
             window.title = "Ruspher"
-            window.styleMask = [.titled, .closable, .miniaturizable]
-            window.setContentSize(NSSize(width: 800, height: 600))
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.toolbarStyle = .unified
+            window.isMovableByWindowBackground = true
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            window.setContentSize(NSSize(width: 820, height: 600))
+            window.contentMinSize = NSSize(width: 700, height: 500)
             window.center()
             window.isReleasedWhenClosed = false
             settingsWindow = window
@@ -529,8 +815,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let controller = NSHostingController(rootView: view)
             let window = NSWindow(contentViewController: controller)
             window.title = "Добро пожаловать в Ruspher"
-            window.styleMask = [.titled, .closable]
-            window.setContentSize(NSSize(width: 640, height: 600))
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.isMovableByWindowBackground = true
+            window.styleMask = [.titled, .closable, .fullSizeContentView]
+            window.setContentSize(NSSize(width: 620, height: 560))
             window.center()
             window.isReleasedWhenClosed = false
             window.delegate = self
@@ -551,7 +840,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else if !state.axTrusted {
             checkPermissions()
         } else {
-            overlay.message("Правый ⌥", autoHide: 3)
+            overlay.message(state.triggerKey.shortLabel, autoHide: 3)
         }
     }
 
@@ -591,6 +880,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case "message":
             overlay.message("Пример сообщения", autoHide: 30)
         case "settings":
+            showSettings()
+        case "models":
+            state.settingsSection = .models
             showSettings()
         case "onboarding":
             showOnboarding()

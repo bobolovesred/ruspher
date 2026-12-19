@@ -4,11 +4,18 @@
 
 ```bash
 swift build
-./build_app.sh
-./make_dmg.sh
+./build_app.sh            # dist/Ruspher.app
+./build_app.sh --install  # собрать и положить в /Applications
+./make_dmg.sh             # dist/Ruspher.dmg
 ```
 
-`dist/Ruspher.app` — приложение, `dist/Ruspher.dmg` — установочный образ. Модель в репозиторий не входит: при первом запуске она скачивается в `~/Library/Application Support/Ruspher/models/gigaam-v4-e2e-rnnt-Q8_0.gguf`.
+`dist/Ruspher.app` — приложение, `dist/Ruspher.dmg` — установочный образ. Модели в репозиторий не входят: при первом запуске GigaAM-v4 скачивается в `~/Library/Application Support/Ruspher/models/gigaam-v4-e2e-rnnt-Q8_0.gguf`. Остальные встроенные пресеты и свои GGUF/BIN лежат в той же папке.
+
+## Модели
+
+Пресеты описаны в `Sources/Ruspher/ModelManager.swift` (`ModelPreset.builtIn`). Встроенные: GigaAM-v4, Parakeet TDT v3, Whisper Large v3 Turbo, Whisper Small, Qwen3-ASR. Выбор и скачивание — **Настройки → Модели** или подменю модели в menu bar; активная модель хранится в `UserDefaults` под ключом `activeModelID`, свои — в `customModels`.
+
+Пользователь может добавить модель по прямой HTTPS-ссылке на GGUF или импортировать локальный `.gguf`/`.bin`. При импорте файл копируется в папку моделей, поэтому исходник можно потом удалить. Перед загрузкой `TranscriptionEngine` проверяет, что файл содержит ASR-роль (`model.roles.contains(.asr)`).
 
 ## Release
 
@@ -27,7 +34,7 @@ swift build
 # Распознать WAV (16 kHz mono)
 .build/debug/Ruspher --transcribe /tmp/test.wav
 
-# Параметры модели и лимиты сессии
+# Параметры активной модели и лимиты сессии
 .build/debug/Ruspher --model-info
 
 # Один кадр Metal-сферы в PNG
@@ -37,6 +44,7 @@ dist/Ruspher.app/Contents/MacOS/Ruspher --snapshot /tmp/orb.png recording 3 0.35
 dist/Ruspher.app/Contents/MacOS/Ruspher --preview recording
 dist/Ruspher.app/Contents/MacOS/Ruspher --preview transcribing
 dist/Ruspher.app/Contents/MacOS/Ruspher --preview settings
+dist/Ruspher.app/Contents/MacOS/Ruspher --preview models
 dist/Ruspher.app/Contents/MacOS/Ruspher --preview onboarding
 
 # Проверка вставки и Accessibility (сначала сфокусируйте поле)
@@ -49,7 +57,7 @@ dist/Ruspher.app/Contents/MacOS/Ruspher --ax-dump
 `TextInserter` работает в таком порядке:
 
 1. Находит focused AX-элемент: системный, затем focused-элемент приложения (нужно для Qt/Telegram).
-2. Если `AXSelectedText` settable — вставляет туда.
+2. Если `AXSelectedText` settable — вставляет туда и проверяет, что `AXValue` реально изменился.
 3. Иначе, если `AXValue` settable — вставляет в значение по текущему selection и перечитывает поле.
 4. Иначе — clipboard + синтетический `⌘V`. Если включён Secure Input, текст остаётся в буфере.
 
@@ -60,7 +68,7 @@ dist/Ruspher.app/Contents/MacOS/Ruspher --ax-dump
 - `Sources/Ruspher/Metal/CrystalRenderer.swift` — проходы, uniform-структуры, симуляция.
 - `Sources/Ruspher/Metal/CrystalSimulation.swift` — детерминированные данные пыли/пучков и палитра.
 - `Resources/Shaders/Crystal.metal` — field, dust, composite; компилируется в runtime через `makeLibrary(source:)`.
-- Сцена: 256×256 `RGBA16F`, 4200 point-спрайтов, 60 fps только пока оверлей активен.
+- Сцена: 256×256 `RGBA16F`, 3200 point-спрайтов, 60 fps только пока оверлей активен.
 - Интерактивный `stir`-проход не портирован: приложение работало с `interactive: false`.
 
 ## Диагностика

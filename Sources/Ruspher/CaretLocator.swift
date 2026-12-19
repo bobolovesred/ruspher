@@ -63,24 +63,24 @@ enum CaretLocator {
     }
 
     /// AX uses top-left origin on the primary display; AppKit uses bottom-left.
-    private static func cocoaRect(fromAX rect: CGRect) -> CGRect? {
-        guard let primary = NSScreen.screens.first(where: { $0.frame.origin == .zero }) ?? NSScreen.screens.first else {
+    static func cocoaRect(fromAX rect: CGRect, screenFrames: [CGRect] = NSScreen.screens.map(\.frame)) -> CGRect? {
+        guard let primary = screenFrames.first(where: { $0.origin == .zero }) ?? screenFrames.first else {
             return nil
         }
-        let primaryHeight = primary.frame.height
+        let primaryHeight = primary.height
         let axPoint = CGPoint(x: rect.midX, y: rect.midY)
 
-        for screen in NSScreen.screens {
+        for frame in screenFrames {
             let axFrame = CGRect(
-                x: screen.frame.minX,
-                y: primaryHeight - screen.frame.maxY,
-                width: screen.frame.width,
-                height: screen.frame.height
+                x: frame.minX,
+                y: primaryHeight - frame.maxY,
+                width: frame.width,
+                height: frame.height
             )
             if axFrame.contains(axPoint) {
                 return CGRect(
                     x: rect.minX,
-                    y: screen.frame.maxY - rect.maxY,
+                    y: primaryHeight - rect.maxY,
                     width: rect.width,
                     height: rect.height
                 )

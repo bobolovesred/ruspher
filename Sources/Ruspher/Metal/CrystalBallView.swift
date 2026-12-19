@@ -9,10 +9,12 @@ struct CrystalBallView: NSViewRepresentable {
     var level: Float
     var mode: CrystalMode
     var active: Bool
+    var accentHex: UInt32 = 0x9675FF
 
     final class Coordinator {
         var mode: CrystalMode?
         var active: Bool?
+        var accentHex: UInt32?
     }
 
     func makeCoordinator() -> Coordinator {
@@ -27,10 +29,12 @@ struct CrystalBallView: NSViewRepresentable {
 
         do {
             let view = try CrystalMTKView(device: device)
+            view.renderer.setRecordingAccent(accentHex)
             view.setMode(mode)
             view.renderer.setLevel(level)
             context.coordinator.mode = mode
             context.coordinator.active = active
+            context.coordinator.accentHex = accentHex
             if active {
                 view.setActive(true)
             }
@@ -46,6 +50,11 @@ struct CrystalBallView: NSViewRepresentable {
 
         view.renderer.setLevel(level)
 
+        if context.coordinator.accentHex != accentHex {
+            context.coordinator.accentHex = accentHex
+            view.renderer.setRecordingAccent(accentHex)
+        }
+
         if context.coordinator.mode != mode {
             context.coordinator.mode = mode
             view.setMode(mode)
@@ -54,6 +63,9 @@ struct CrystalBallView: NSViewRepresentable {
         if context.coordinator.active != active {
             context.coordinator.active = active
             view.setActive(active)
+        } else if active, view.isPaused, !view.renderer.reducedMotion {
+            view.renderer.resume()
+            view.isPaused = false
         }
     }
 }
@@ -117,6 +129,9 @@ final class CrystalMTKView: MTKView {
         pauseWork = nil
 
         if active {
+            if drawableSize.width <= 0 || drawableSize.height <= 0 {
+                updateDrawableSize()
+            }
             renderer.setActive(true)
             renderer.beginSession()
             isPaused = false

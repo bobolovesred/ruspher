@@ -12,6 +12,12 @@ final class AppState: ObservableObject {
     private enum Keys {
         static let replacements = "replacements"
         static let playSound = "playSound"
+        static let autoSpace = "autoSpace"
+        static let smartCase = "smartCase"
+        static let voiceCommands = "voiceCommands"
+        static let duckAudio = "duckAudio"
+        static let triggerKey = "triggerKey"
+        static let inputDeviceUID = "inputDeviceUID"
     }
 
     @Published var replacements: [Replacement] = [] {
@@ -20,20 +26,72 @@ final class AppState: ObservableObject {
     @Published var playSound: Bool = true {
         didSet { UserDefaults.standard.set(playSound, forKey: Keys.playSound) }
     }
+    @Published var autoSpace: Bool = true {
+        didSet { UserDefaults.standard.set(autoSpace, forKey: Keys.autoSpace) }
+    }
+    @Published var smartCase: Bool = true {
+        didSet { UserDefaults.standard.set(smartCase, forKey: Keys.smartCase) }
+    }
+    @Published var voiceCommands: Bool = true {
+        didSet { UserDefaults.standard.set(voiceCommands, forKey: Keys.voiceCommands) }
+    }
+    @Published var duckAudio: Bool = true {
+        didSet { UserDefaults.standard.set(duckAudio, forKey: Keys.duckAudio) }
+    }
+    @Published var triggerKey: TriggerKey = .rightOption {
+        didSet { UserDefaults.standard.set(triggerKey.rawValue, forKey: Keys.triggerKey) }
+    }
+    /// Empty string means system default input device.
+    @Published var inputDeviceUID: String = "" {
+        didSet { UserDefaults.standard.set(inputDeviceUID, forKey: Keys.inputDeviceUID) }
+    }
+    @Published var availableInputDevices: [AudioInputDevice] = []
 
     // Model / runtime status
+    @Published var models: [ModelPreset] = ModelManager.shared.allModels
+    @Published var activeModelID: String = ModelManager.shared.activeModelID
     @Published var modelReady: Bool = false
+    @Published var modelLoading: Bool = false
     @Published var modelDownloading: Bool = false
+    @Published var downloadingModelID: String?
     @Published var downloadProgress: Double = 0
     @Published var statusText: String = "Модель не загружена"
+    @Published var loadedArch: String?
     @Published var lastError: String?
     @Published var axTrusted: Bool = false
     @Published var launchAtLogin: Bool = LaunchAtLogin.isEnabled
     @Published var settingsSection: SettingsSection = .general
     @Published var settingsQuery: String = ""
+    @Published var copiedHistoryID: UUID?
+    @Published var hoveredStatsDayID: Date?
+    @Published var customModelName: String = ""
+    @Published var customModelURL: String = ""
+
+    var activeModel: ModelPreset {
+        models.first(where: { $0.id == activeModelID }) ?? ModelPreset.builtIn[0]
+    }
+
+    func syncModelsFromManager() {
+        models = ModelManager.shared.allModels
+        activeModelID = ModelManager.shared.activeModelID
+    }
+
+    func refreshInputDevices() {
+        availableInputDevices = AudioInputDevice.listInputDevices()
+    }
 
     init() {
         playSound = (UserDefaults.standard.object(forKey: Keys.playSound) as? Bool) ?? true
+        autoSpace = (UserDefaults.standard.object(forKey: Keys.autoSpace) as? Bool) ?? true
+        smartCase = (UserDefaults.standard.object(forKey: Keys.smartCase) as? Bool) ?? true
+        voiceCommands = (UserDefaults.standard.object(forKey: Keys.voiceCommands) as? Bool) ?? true
+        duckAudio = (UserDefaults.standard.object(forKey: Keys.duckAudio) as? Bool) ?? true
+        if let rawKey = UserDefaults.standard.string(forKey: Keys.triggerKey),
+           let parsedKey = TriggerKey(rawValue: rawKey) {
+            triggerKey = parsedKey
+        }
+        inputDeviceUID = UserDefaults.standard.string(forKey: Keys.inputDeviceUID) ?? ""
+        availableInputDevices = AudioInputDevice.listInputDevices()
         if let data = UserDefaults.standard.data(forKey: Keys.replacements),
            let decoded = try? JSONDecoder().decode([Replacement].self, from: data) {
             replacements = decoded
@@ -45,12 +103,61 @@ final class AppState: ObservableObject {
         }
     }
 
+    var protectedCapitalizedTerms: [String] {
+        replacements
+            .map { $0.to.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && ($0.first?.isUppercase == true) }
+    }
+
     func applyReplacements(to text: String) -> String {
+        Self.applyReplacements(replacements, to: text, voiceCommands: voiceCommands)
+    }
+
+    static func applyReplacements(_ rules: [Replacement], to text: String, voiceCommands: Bool = true) -> String {
         var result = text
-        for rule in replacements where !rule.from.isEmpty {
-            result = result.replacingOccurrences(of: rule.from, with: rule.to)
+        for rule in rules where !rule.from.isEmpty {
+            let expandedTo = rule.to
+                .replacingOccurrences(of: "\\n", with: "\n")
+                .replacingOccurrences(of: "\\t", with: "\t")
+            let escaped = NSRegularExpression.escapedPattern(for: rule.from)
+            let prefix = rule.from.first.map(isWordChar) == true ? "(?<![\\p{L}\\p{N}_])" : ""
+            let suffix = rule.from.last.map(isWordChar) == true ? "(?![\\p{L}\\p{N}_])" : ""
+            let pattern = prefix + escaped + suffix
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+                result = result.replacingOccurrences(of: rule.from, with: expandedTo, options: .caseInsensitive)
+                continue
+            }
+            let template = NSRegularExpression.escapedTemplate(for: expandedTo)
+            let range = NSRange(result.startIndex..<result.endIndex, in: result)
+            result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: template)
+        }
+
+        if voiceCommands {
+            result = applyVoiceCommands(to: result)
         }
         return result
+    }
+
+    private static func applyVoiceCommands(to text: String) -> String {
+        let commands: [(pattern: String, replacement: String)] = [
+            ("[ \\t]*[,;:]?[ \\t]*(?<![\\p{L}\\p{N}_])новый\\s+абзац(?![\\p{L}\\p{N}_])[.,!?;:]*[ \\t]*", "\n\n"),
+            ("[ \\t]*[,;:]?[ \\t]*(?<![\\p{L}\\p{N}_])новая\\s+строка(?![\\p{L}\\p{N}_])[.,!?;:]*[ \\t]*", "\n")
+        ]
+        var result = text
+        for command in commands {
+            guard let regex = try? NSRegularExpression(pattern: command.pattern, options: [.caseInsensitive]) else {
+                continue
+            }
+            let range = NSRange(result.startIndex..<result.endIndex, in: result)
+            result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: command.replacement)
+        }
+        return result
+    }
+
+    private static func isWordChar(_ character: Character) -> Bool {
+        character == "_" || character.unicodeScalars.allSatisfy {
+            CharacterSet.letters.contains($0) || CharacterSet.decimalDigits.contains($0)
+        }
     }
 
     private func persistReplacements() {

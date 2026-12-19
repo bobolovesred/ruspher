@@ -1,20 +1,91 @@
 import AppKit
 
-/// Global hold-to-talk on the right Option key, Esc to cancel.
+enum TriggerKey: String, CaseIterable, Identifiable, Codable {
+    case rightOption
+    case leftOption
+    case rightCommand
+    case fn
+    case rightShift
+    case leftControl
+
+    var id: String { rawValue }
+
+    var keyCode: UInt16 {
+        switch self {
+        case .rightOption: return 61
+        case .leftOption: return 58
+        case .rightCommand: return 54
+        case .fn: return 63
+        case .rightShift: return 60
+        case .leftControl: return 59
+        }
+    }
+
+    var modifierFlag: NSEvent.ModifierFlags {
+        switch self {
+        case .rightOption, .leftOption: return .option
+        case .rightCommand: return .command
+        case .fn: return .function
+        case .rightShift: return .shift
+        case .leftControl: return .control
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .rightOption: return "Правый ⌥ (Option)"
+        case .leftOption: return "Левый ⌥ (Option)"
+        case .rightCommand: return "Правый ⌘ (Command)"
+        case .fn: return "Fn (🌐)"
+        case .rightShift: return "Правый ⇧ (Shift)"
+        case .leftControl: return "Левый ⌃ (Control)"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .rightOption: return "Правый ⌥"
+        case .leftOption: return "Левый ⌥"
+        case .rightCommand: return "Правый ⌘"
+        case .fn: return "Fn"
+        case .rightShift: return "Правый ⇧"
+        case .leftControl: return "Левый ⌃"
+        }
+    }
+}
+
+/// Global hold-to-talk and double-tap hands-free on the configured modifier key, Esc to cancel.
 final class HotkeyMonitor {
     var onPress: (() -> Void)?
     var onRelease: (() -> Void)?
-    var onCancel: (() -> Void)?
+    var onHandsFreeLock: (() -> Void)?
+    /// Returns true if an active dictation was cancelled (so Esc should be consumed).
+    var onCancel: (() -> Bool)?
+
+    var triggerKey: TriggerKey = .rightOption {
+        didSet {
+            guard triggerKey != oldValue else { return }
+            isDown = false
+            lastPressAt = nil
+            lastQuickTapAt = nil
+            resetLock()
+        }
+    }
 
     private var globalFlags: Any?
     private var localFlags: Any?
     private var globalKeys: Any?
     private var localKeys: Any?
-    private var isDown = false
 
-    // Right Option only. Left Option must stay available for normal macOS input.
-    private let triggerKeyCode: UInt16 = 61
+    private var isDown = false
+    private var isLocked = false
+    private var ignoreNextRelease = false
+    private var lastPressAt: Date?
+    private var lastQuickTapAt: Date?
+
     private let escapeKeyCode: UInt16 = 53
+    private let maxQuickTapDuration: TimeInterval = 0.32
+    private let doubleTapWindow: TimeInterval = 0.40
 
     func start() {
         globalFlags = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
@@ -27,12 +98,17 @@ final class HotkeyMonitor {
 
         globalKeys = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.keyCode == self.escapeKeyCode else { return }
-            self.onCancel?()
+            if self.onCancel?() == true {
+                self.resetLock()
+            }
         }
         localKeys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.keyCode == self.escapeKeyCode else { return event }
-            self.onCancel?()
-            return nil
+            if self.onCancel?() == true {
+                self.resetLock()
+                return nil
+            }
+            return event
         }
     }
 
@@ -46,17 +122,66 @@ final class HotkeyMonitor {
         globalKeys = nil
         localKeys = nil
         isDown = false
+        lastQuickTapAt = nil
+        lastPressAt = nil
+        resetLock()
+    }
+
+    func resetLock() {
+        isLocked = false
+        if !isDown {
+            ignoreNextRelease = false
+        }
     }
 
     private func handleFlags(_ event: NSEvent) {
-        guard event.keyCode == triggerKeyCode else { return }
-        let isDownNow = event.modifierFlags.contains(.option)
+        guard event.keyCode == triggerKey.keyCode else { return }
+        let isDownNow = event.modifierFlags.contains(triggerKey.modifierFlag)
+        let now = Date()
 
         if isDownNow && !isDown {
             isDown = true
+
+            if isLocked {
+                // Single tap while in hands-free mode finishes dictation immediately.
+                isLocked = false
+                ignoreNextRelease = true
+                lastQuickTapAt = nil
+                onRelease?()
+                return
+            }
+
+            if let lastTap = lastQuickTapAt, now.timeIntervalSince(lastTap) <= doubleTapWindow {
+                // Second tap within window engages hands-free lock.
+                isLocked = true
+                lastQuickTapAt = nil
+                lastPressAt = nil
+                onPress?()
+                onHandsFreeLock?()
+                return
+            }
+
+            lastPressAt = now
             onPress?()
         } else if !isDownNow && isDown {
             isDown = false
+
+            if ignoreNextRelease {
+                ignoreNextRelease = false
+                return
+            }
+
+            if isLocked {
+                // Releasing the second tap keeps recording running hands-free.
+                return
+            }
+
+            if let pressedAt = lastPressAt, now.timeIntervalSince(pressedAt) <= maxQuickTapDuration {
+                lastQuickTapAt = now
+            } else {
+                lastQuickTapAt = nil
+            }
+            lastPressAt = nil
             onRelease?()
         }
     }
