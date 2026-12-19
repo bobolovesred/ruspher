@@ -1043,6 +1043,7 @@ struct SettingsRootView: View {
 struct SettingsSectionGroup<Content: View>: View {
     var title: String? = nil
     var footer: String? = nil
+    var fillHeight: Bool = false
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -1055,7 +1056,7 @@ struct SettingsSectionGroup<Content: View>: View {
             }
 
             content
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: fillHeight ? .topLeading : .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .fill(Color(nsColor: .controlBackgroundColor).opacity(0.62))
