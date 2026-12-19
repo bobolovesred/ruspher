@@ -195,11 +195,11 @@ private struct QuickHistoryView: View {
                 Image(systemName: "clock.arrow.circlepath")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color(red: 0.59, green: 0.46, blue: 1.0))
-                Text("Быстрая история")
+                Text(L10n.tr("quick.title"))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.94))
                 Spacer()
-                Text("⏎ вставить · ⌘C копировать · Esc")
+                Text(L10n.tr("quick.hints"))
                     .font(.system(size: 10.5))
                     .foregroundStyle(.white.opacity(0.42))
             }
@@ -210,10 +210,10 @@ private struct QuickHistoryView: View {
 
             if model.entries.isEmpty {
                 VStack(spacing: 6) {
-                    Text("История пока пуста")
+                    Text(L10n.tr("quick.empty_title"))
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.white.opacity(0.70))
-                    Text("Продиктуйте что-нибудь — фразы появятся здесь.")
+                    Text(L10n.tr("quick.empty_subtitle"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(.white.opacity(0.42))
                 }
@@ -300,7 +300,7 @@ private struct QuickHistoryView: View {
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(.borderless)
-            .help("Скопировать")
+            .help(L10n.tr("common.copy"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)

@@ -53,7 +53,7 @@ Built-in macOS dictation struggles with Russian and technical vocabulary, while 
 - **Multiple models.** Switch on the fly from the menu bar or settings without restarting, or add custom `.gguf` / `.bin` models via HTTPS URL or local file import with `GGUF` header verification and optional `SHA-256` checking.
 - **Flexible controls.** Hold-to-talk on a configurable modifier key, double-tap hands-free mode with a live timer, global `⌃⌥Space` toggle, and `CGEventTap`-backed `Esc` cancellation (consumes `Esc` without forwarding it to the target app).
 - **Translator mode (`Right ⌥ + ⇧` / `⌃⌥T`).** Speak in one language and get the translation pasted right at your cursor (`RU → EN`, `EN → RU`, `DE`, `ES`, `FR`, `ZH`, `JA`). Uses on-device **Apple Translation** (macOS 26+, zero extra app size, automatic retry on cold-start glitches) or any **Ollama / OpenAI-compatible** endpoint (`TranslateGemma`, `Gemma 4`, `Hy-MT2`; API key stored in macOS Keychain). History keeps both the translation and the original text.
-- **Quick history & repeat paste.** Searchable local history, a Spotlight-style quick picker (`⌃⌥H`), instant repeat-paste of the last dictation (`⌃⌥V`), usage stats, and quiet update checks.
+- **Quick history & repeat paste.** Searchable local history, a Spotlight-style quick picker (`⌃⌥H`), instant repeat-paste of the last dictation (`⌃⌥V`), usage stats, quiet update checks, and a bilingual UI (`English` / `Русский`, switchable live in settings).
 - **Comfortable recording.** Optional system audio ducking (respects manual volume changes), microphone picker, and a silent-mic warning.
 - **Native Metal orb.** A compact voice-reactive sphere near the text caret whose accent color adapts to the active model — no WebKit or JavaScript.
 
@@ -127,7 +127,6 @@ AVAudioEngine (selected mic, hardware rate)
 
 - Transcription runs after you stop speaking — no live streaming partial tokens yet.
 - Single dictation is capped at 5 minutes.
-- The app UI is currently in Russian.
 - Builds are ad-hoc / locally signed (not Apple-notarized).
 
 ## Development

@@ -59,7 +59,7 @@ enum UpdateChecker {
             guard let http = response as? HTTPURLResponse else {
                 Log.write("update check: invalid response")
                 DispatchQueue.main.async {
-                    completion(.failed("Некорректный ответ сервера"))
+                    completion(.failed(L10n.tr("about.update.invalid_response")))
                 }
                 return
             }

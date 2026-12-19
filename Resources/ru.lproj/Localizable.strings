@@ -1,0 +1,310 @@
+/* Language */
+"lang.system" = "Как в системе";
+"lang.label" = "Язык интерфейса";
+"lang.footer" = "Сразу обновляет меню и настройки без перезапуска.";
+
+/* Common */
+"common.cancel" = "Отмена";
+"common.copy" = "Скопировать";
+"common.delete" = "Удалить";
+"common.download" = "Скачать";
+"common.loading" = "Загрузка…";
+"common.other" = "Другое";
+"common.reload" = "Перезагрузить";
+"common.today" = "Сегодня";
+
+/* Menu Bar */
+"menu.update_available" = "Доступно обновление…";
+"menu.update_available_version" = "Доступно обновление v%@…";
+"menu.dictate" = "Диктовать";
+"menu.dictate_translate" = "Диктовать с переводом (%@)";
+"menu.paste_last" = "Вставить последнюю диктовку";
+"menu.quick_history" = "Быстрая история…";
+"menu.settings" = "Настройки…";
+"menu.history" = "История…";
+"menu.stats" = "Статистика…";
+"menu.copy_last" = "Скопировать последнюю диктовку";
+"menu.model_not_loaded" = "Модель не загружена";
+"menu.model_ready_named" = "%@ · готова";
+"menu.model_download_suffix" = "%@ (скачать)";
+"menu.manage_models" = "Управление моделями…";
+"menu.quit" = "Выход";
+
+/* Overlay & Alerts */
+"overlay.mic_silent" = "Микрофон молчит";
+"overlay.translating" = "Перевожу…";
+"overlay.copied" = "Скопировано";
+"overlay.inserted" = "Вставлено";
+"overlay.clipboard_fallback" = "Текст в буфере";
+"overlay.history_empty" = "История пуста";
+"overlay.silence" = "Тишина";
+"overlay.error" = "Ошибка";
+"overlay.no_mic" = "Нет микрофона";
+"overlay.mic_error" = "Ошибка микрофона";
+"overlay.no_model" = "Нет модели";
+"overlay.need_access" = "Нужен доступ";
+"overlay.access_granted" = "Доступ выдан";
+"overlay.finish_dictation" = "Закончите диктовку";
+"overlay.model_loading" = "Модель загружается";
+"overlay.model_ready_named" = "%@ готова";
+"overlay.model_error" = "Ошибка модели";
+"overlay.translator_disabled" = "Переводчик выключен";
+"overlay.limit_reached" = "Лимит записи %d мин";
+"overlay.translation_error" = "Ошибка перевода";
+
+"alert.ax.title" = "Ruspher нужен Универсальный доступ";
+"alert.ax.body" = "Без этого не работают глобальный хоткей и вставка текста в другие приложения.\n\n1. Откройте System Settings → Privacy & Security → Accessibility\n2. Включите Ruspher (или добавьте через «+»)\n3. Полностью закройте и снова откройте Ruspher";
+"alert.ax.open_settings" = "Открыть настройки";
+"alert.ax.later" = "Позже";
+
+/* Model Status & Errors */
+"model.status.not_loaded" = "Модель не загружена";
+"model.status.not_downloaded" = "Модель не скачана";
+"model.status.loading" = "Загружаю %@…";
+"model.status.ready" = "Модель готова";
+"model.status.load_error" = "Ошибка загрузки модели";
+"model.status.downloading" = "Скачиваю %@…";
+"model.status.download_cancelled" = "Загрузка отменена";
+"model.status.download_error" = "Ошибка скачивания";
+"model.error.invalid_url" = "Некорректная ссылка на модель";
+"model.error.http_status" = "Сервер вернул ошибку HTTP %d";
+"model.error.file_too_small" = "Скачанный файл повреждён или слишком мал";
+"model.error.invalid_format" = "Файл не соответствует формату %@";
+"model.error.checksum_mismatch" = "Контрольная сумма SHA-256 не совпала — файл повреждён или подменён";
+"model.error.missing_url" = "У этой модели нет ссылки для скачивания";
+"model.error.not_asr" = "Файл не содержит модель распознавания речи (ASR)";
+"model.error.not_loaded" = "Модель ещё не загружена";
+"model.error.audio_read" = "Не удалось прочитать аудио";
+"model.import.title" = "Выберите файл модели (.gguf или .bin)";
+"model.import.prompt" = "Выбрать";
+"model.import.invalid_ext" = "Поддерживаются файлы .gguf и .bin";
+"model.subtitle.gigaam" = "Русский · Sber · пунктуация и регистр";
+"model.subtitle.parakeet" = "RU + EN + 25 языков · NVIDIA · быстрая";
+"model.subtitle.whisper_turbo" = "99 языков · OpenAI · высокая точность";
+"model.subtitle.whisper_small" = "99 языков · OpenAI · компактная";
+"model.subtitle.qwen" = "Мультиязычная · Alibaba · Q8_0";
+"model.subtitle.custom_url" = "Своя ссылка";
+"model.subtitle.local_file" = "Локальный файл";
+"model.size.local" = "Локальная";
+"model.size.mb" = "%.0f МБ";
+"model.size.mb_label" = "%@ МБ";
+
+/* Trigger Keys */
+"trigger.right_option" = "Правый ⌥ (Option)";
+"trigger.left_option" = "Левый ⌥ (Option)";
+"trigger.right_command" = "Правый ⌘ (Command)";
+"trigger.fn" = "Fn (🌐)";
+"trigger.right_shift" = "Правый ⇧ (Shift)";
+"trigger.left_control" = "Левый ⌃ (Control)";
+"trigger.short.right_option" = "Правый ⌥";
+"trigger.short.left_option" = "Левый ⌥";
+"trigger.short.right_command" = "Правый ⌘";
+"trigger.short.fn" = "Fn";
+"trigger.short.right_shift" = "Правый ⇧";
+"trigger.short.left_control" = "Левый ⌃";
+
+/* Settings Sidebar */
+"settings.section.general" = "Основное";
+"settings.section.stats" = "Статистика";
+"settings.section.models" = "Модели";
+"settings.section.translator" = "Переводчик";
+"settings.section.dictionary" = "Словарь";
+"settings.section.history" = "История";
+"settings.section.about" = "О приложении";
+"settings.status.downloading" = "Скачиваю %d%%";
+"settings.status.model_not_ready" = "Модель не готова";
+"settings.status.need_access" = "Нужен доступ";
+"settings.status.ready" = "Готово к диктовке";
+
+/* Settings General */
+"general.title" = "Основное";
+"general.subtitle" = "Распознавание, клавиши и поведение системы";
+"general.active_model" = "Активная модель";
+"general.change_model" = "Сменить…";
+"general.downloading_progress" = "Скачиваю модель… %d%%";
+"general.mic.title" = "Микрофон";
+"general.mic.footer" = "Если выбрать встроенный микрофон, AirPods не будут переключаться в режим гарнитуры во время диктовки.";
+"general.mic.device" = "Устройство ввода";
+"general.mic.system_default" = "Системный по умолчанию";
+"general.mic.device_default" = "%@ (по умолчанию)";
+"general.mic.disconnected" = "Не подключён (будет системный)";
+"general.mic.refresh" = "Обновить список микрофонов";
+"general.hotkeys.title" = "Горячие клавиши";
+"general.hotkeys.trigger" = "Клавиша диктовки";
+"general.hotkeys.hold" = "Удерживайте, чтобы говорить";
+"general.hotkeys.translate" = "Диктовка с переводом (%@)";
+"general.hotkeys.hands_free" = "Диктовка без удержания (hands-free)";
+"general.hotkeys.toggle" = "Начать или остановить запись";
+"general.hotkeys.toggle_translate" = "Начать или остановить перевод";
+"general.hotkeys.paste_last" = "Повторно вставить последнюю диктовку";
+"general.hotkeys.quick_history" = "Быстрая история (вставка / копирование)";
+"general.hotkeys.cancel" = "Отменить текущую диктовку";
+"general.behavior.title" = "Поведение";
+"general.behavior.footer" = "Максимальная длительность одной диктовки — %d минут.";
+"general.behavior.launch_at_login" = "Запускать при входе в систему";
+"general.behavior.launch_error" = "Не удалось изменить автозапуск. Попробуйте перенести Ruspher в /Applications.";
+"general.behavior.sounds" = "Звуки начала и остановки записи";
+"general.behavior.auto_space" = "Автопробел между фразами";
+"general.behavior.smart_case" = "Умный регистр в середине предложения";
+"general.behavior.voice_commands" = "Голосовые команды (новая строка, абзац)";
+"general.behavior.duck_audio" = "Приглушать звук во время записи";
+"general.permissions.title" = "Разрешения";
+"general.permissions.footer" = "Нужен для глобального хоткея и вставки текста. Доступ к микрофону запрашивается автоматически.";
+"general.permissions.granted" = "Универсальный доступ выдан";
+"general.permissions.missing" = "Универсальный доступ не выдан";
+"general.permissions.check" = "Проверить";
+"general.permissions.open" = "Открыть настройки";
+
+/* Settings Models */
+"models.title" = "Модели";
+"models.subtitle" = "Горячая замена без перезапуска. Все модели работают локально на Metal.";
+"models.available" = "Доступные модели";
+"models.badge.active" = "Активна";
+"models.badge.custom" = "Своя";
+"models.cancel_download" = "Отменить скачивание";
+"models.select" = "Выбрать";
+"models.delete_help" = "Удалить модель с диска";
+"models.custom.title" = "Добавить свою модель";
+"models.custom.footer" = "Подходят прямые ссылки на GGUF для transcribe.cpp (например, с Hugging Face) или локальные файлы .gguf / .bin.";
+"models.custom.name_placeholder" = "Название (необязательно)";
+"models.custom.import_local" = "Выбрать локальный файл (.gguf / .bin)…";
+"models.custom.open_folder" = "Открыть папку моделей";
+
+/* Settings Dictionary */
+"dict.title" = "Словарь замен";
+"dict.subtitle" = "Автоматическая поправка терминов после распознавания";
+"dict.rules.title" = "Правила замены";
+"dict.rules.footer" = "Например: «гитхаб» → GitHub, «гигаем» → GigaAM. Срабатывает сразу перед вставкой текста. Поддерживаются \\n и \\t.";
+"dict.from_placeholder" = "как слышится";
+"dict.to_placeholder" = "как писать";
+"dict.delete_rule" = "Удалить правило";
+"dict.add_rule" = "Добавить правило";
+
+/* Settings History */
+"history.title" = "История";
+"history.subtitle" = "%@ сохранено локально";
+"history.clear_all" = "Очистить всё";
+"history.search" = "Поиск по истории";
+"history.empty" = "Пока пусто. Надиктуйте первый текст.";
+"history.no_results" = "Ничего не найдено";
+"history.duration_sec" = "%.1f с";
+
+/* Quick History HUD */
+"quick.title" = "Быстрая история";
+"quick.hints" = "⏎ вставить · ⌘C копировать · Esc";
+"quick.empty_title" = "История пока пуста";
+"quick.empty_subtitle" = "Продиктуйте что-нибудь — фразы появятся здесь.";
+
+/* Settings Translator */
+"translator.title" = "Переводчик";
+"translator.subtitle" = "Говорите на одном языке — у курсора сразу появится перевод";
+"translator.mode.title" = "Режим перевода";
+"translator.mode.footer" = "Зажмите %@ (в любом порядке) или используйте ⌃⌥T. Сфера подсветится золотым и покажет языковую пару.";
+"translator.enable" = "Включить режим переводчика";
+"translator.pair" = "Языковая пара";
+"translator.swap" = "Поменять языки местами";
+"translator.engine" = "Движок перевода";
+"translator.backend.apple" = "Apple Translation (офлайн)";
+"translator.backend.ollama" = "Ollama / OpenAI-compatible";
+"translator.apple.checking" = "Проверяю языковой пакет…";
+"translator.apple.installed" = "Языковой пакет %@ установлен (работает офлайн)";
+"translator.apple.needs_download" = "Пакет %@ ещё не скачан";
+"translator.apple.unsupported" = "Пара %@ не поддерживается Apple Translation";
+"translator.apple.unavailable_os" = "Для фонового Apple Translation требуется macOS 26+";
+"translator.apple.footer" = "Если системное окно загрузки не появилось, скачайте пакет вручную: System Settings → General → Language & Region → Translation Languages.";
+"translator.apple.open_settings" = "Настройки языка";
+"translator.apple.recheck" = "Проверить снова";
+"translator.apple.download_pack" = "Скачать пакет";
+"translator.apple.requesting" = "Запрашиваю загрузку пакета %@…";
+"translator.apple.pack_ready" = "Пакет %@ готов.";
+"translator.apple.pack_failed" = "Не удалось скачать: %@";
+"translator.ollama.footer" = "Подходит для TranslateGemma, Gemma 4, Tencent Hy-MT2 (через Ollama, LM Studio или llama-server). Аудио никуда не отправляется — переводится только текст.";
+"translator.ollama.model" = "Модель";
+"translator.ollama.presets" = "Пресеты:";
+"translator.ollama.api_key_placeholder" = "Необязательно (для локального сервера оставьте пустым)";
+"translator.test.title" = "Проверка перевода";
+"translator.test.placeholder" = "Введите тестовую фразу…";
+"translator.test.default_input" = "Привет, можешь посмотреть этот пул-реквест и сказать, всё ли ок?";
+"translator.test.button" = "Перевести";
+"translator.test.ms" = "%@ · %d мс";
+"translator.error.same_language" = "Исходный и целевой языки совпадают";
+"translator.error.unavailable_os" = "Apple Translation требует macOS 26+ для фонового перевода. Используйте Ollama / локальный сервер.";
+"translator.error.pack_not_installed" = "Языковой пакет %@ не скачан. Откройте Настройки → Переводчик.";
+"translator.error.unsupported_pair" = "Языковая пара %@ не поддерживается Apple Translation";
+"translator.error.invalid_endpoint" = "Некорректный URL сервера перевода";
+"translator.error.http_status" = "Сервер вернул HTTP %d";
+"translator.error.empty" = "Переводчик вернул пустой ответ";
+"translator.error.missing_model" = "Укажите имя модели перевода";
+
+/* Settings About */
+"about.title" = "О приложении";
+"about.subtitle" = "Локальная диктовка без облака и подписок";
+"about.description" = "Распознавание речи работает полностью на Apple Silicon через Metal. Аудио никогда не покидает этот Mac.";
+"about.components" = "Компоненты";
+"about.inference" = "Инференс";
+"about.overlay" = "Оверлей";
+"about.license" = "Лицензия";
+"about.update.title" = "Доступно обновление v%@";
+"about.update.subtitle" = "Новая версия опубликована на GitHub Releases.";
+"about.update.open_releases" = "Открыть релизы";
+"about.update.checking" = "Проверяю обновления…";
+"about.update.found" = "Найдена новая версия v%@.";
+"about.update.up_to_date" = "Установлена последняя версия (v%@).";
+"about.update.private" = "Репозиторий приватный — GitHub API недоступен без токена.";
+"about.update.failed" = "Не удалось проверить: %@";
+"about.update.invalid_response" = "Некорректный ответ сервера";
+"about.update.check_button" = "Проверить обновления";
+"about.show_log" = "Показать лог в Finder";
+
+/* Onboarding */
+"onboarding.window_title" = "Добро пожаловать в Ruspher";
+"onboarding.subtitle" = "Локальная диктовка на %@. Голос не покидает Mac.";
+"onboarding.later" = "Настроить позже";
+"onboarding.start" = "Начать диктовать";
+"onboarding.step1.title" = "Говорите по удержанию";
+"onboarding.step1.subtitle" = "Зажмите %@ в любом приложении и отпустите — текст вставится в поле.";
+"onboarding.step2.title" = "Универсальный доступ";
+"onboarding.step2.granted" = "Выдан. Глобальный хоткей и вставка текста работают.";
+"onboarding.step2.missing" = "Нужен системе, чтобы ловить клавишу и вставлять текст в другие окна.";
+"onboarding.step2.allow" = "Разрешить";
+"onboarding.step3.title" = "Модель %@";
+"onboarding.step3.ready" = "Загружена и готова. Работает полностью офлайн.";
+"onboarding.step3.missing" = "%@, скачивается один раз в Application Support.";
+
+/* Stats */
+"stats.title" = "Статистика";
+"stats.subtitle" = "Твой ритм, скорость и сэкономленное время";
+"stats.hero.badge" = "СЭКОНОМЛЕНО ГОЛОСОМ";
+"stats.hero.faster" = "в %.1f× быстрее печати";
+"stats.hero.total_words" = "Слов всего";
+"stats.hero.spoken_time" = "Наговорено";
+"stats.hero.dictations" = "Диктовок";
+"stats.kpi.today" = "Сегодня";
+"stats.kpi.words_unit" = "слов";
+"stats.kpi.quiet" = "Пока тихо";
+"stats.kpi.speed" = "Скорость";
+"stats.kpi.wpm_unit" = "сл/мин";
+"stats.kpi.typing_baseline" = "Печать ~40 сл/мин";
+"stats.kpi.avg_phrase" = "Средняя фраза";
+"stats.kpi.record" = "Рекорд: %d сл";
+"stats.week.title" = "Активность за 7 дней";
+"stats.week.hovered" = "%@: %@ слов · %@";
+"stats.week.total" = "За неделю: %@ слов";
+"stats.week.peak" = "Пик: %@ сл";
+"stats.apps.title" = "Где диктуешь чаще всего";
+"stats.apps.words_short" = "%@ сл";
+"stats.records.title" = "Рекорды и факты";
+"stats.records.longest" = "Самая длинная фраза";
+"stats.records.longest_value" = "%d сл · %@";
+"stats.records.best_day" = "Рекорд за день";
+"stats.records.best_day_value" = "%@ слов";
+"stats.records.total_time" = "Всего времени речи";
+"stats.empty.title" = "Пока нет данных";
+"stats.empty.subtitle" = "Продиктуй пару фраз — здесь появятся твоя скорость, сэкономленное время и графики.";
+
+/* Formatting */
+"fmt.seconds" = "%d сек";
+"fmt.minutes" = "%d мин";
+"fmt.minutes_seconds" = "%d мин %d с";
+"fmt.hours" = "%d ч";
+"fmt.hours_minutes" = "%d ч %d м";

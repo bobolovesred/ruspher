@@ -11,15 +11,15 @@ enum TranslationBackend: String, CaseIterable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .apple: return "Apple Translation (офлайн)"
-        case .ollama: return "Ollama / OpenAI-compatible"
+        case .apple: return L10n.tr("translator.backend.apple")
+        case .ollama: return L10n.tr("translator.backend.ollama")
         }
     }
 
     var shortTitle: String {
         switch self {
         case .apple: return "Apple Translation"
-        case .ollama: return "Локальный сервер"
+        case .ollama: return "Ollama"
         }
     }
 }
@@ -101,19 +101,19 @@ enum TranslatorError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .sameLanguage:
-            return "Исходный и целевой языки совпадают"
+            return L10n.tr("translator.error.same_language")
         case .unavailableOS:
-            return "Apple Translation требует macOS 26+ для фонового перевода. Используйте Ollama / локальный сервер."
+            return L10n.tr("translator.error.unavailable_os")
         case .packNotInstalled(let pair):
-            return "Языковой пакет \(pair) не скачан. Откройте Настройки → Переводчик."
+            return L10n.tr("translator.error.pack_not_installed", pair)
         case .unsupportedPair(let pair):
-            return "Языковая пара \(pair) не поддерживается Apple Translation"
+            return L10n.tr("translator.error.unsupported_pair", pair)
         case .invalidEndpoint:
-            return "Некорректный URL сервера перевода"
+            return L10n.tr("translator.error.invalid_endpoint")
         case .httpStatus(let code, let detail):
-            return detail.isEmpty ? "Сервер вернул HTTP \(code)" : "HTTP \(code): \(detail)"
+            return detail.isEmpty ? L10n.tr("translator.error.http_status", code) : "HTTP \(code): \(detail)"
         case .emptyResponse:
-            return "Переводчик вернул пустой ответ"
+            return L10n.tr("translator.error.empty")
         }
     }
 }
@@ -296,6 +296,6 @@ enum TranslatorService {
 
 private extension TranslatorError {
     static var failedModelMissing: TranslatorError {
-        .httpStatus(0, "Укажите имя модели перевода")
+        .httpStatus(0, L10n.tr("translator.error.missing_model"))
     }
 }

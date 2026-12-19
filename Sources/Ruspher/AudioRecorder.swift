@@ -82,7 +82,7 @@ final class AudioRecorder {
             guard format.sampleRate > 0, format.channelCount > 0 else {
                 self.clearTokenIfMatching(token)
                 DispatchQueue.main.async {
-                    self.onError?("Нет микрофона")
+                    self.onError?(L10n.tr("overlay.no_mic"))
                     completion?(false)
                 }
                 return
@@ -145,7 +145,7 @@ final class AudioRecorder {
                 input.removeTap(onBus: 0)
                 self.clearTokenIfMatching(token)
                 DispatchQueue.main.async {
-                    self.onError?("Ошибка микрофона")
+                    self.onError?(L10n.tr("overlay.mic_error"))
                     completion?(false)
                 }
             }

@@ -219,7 +219,7 @@ struct PillView: View {
                     .offset(y: OverlayController.pillSize.height / 2 + 12)
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
             } else if let badge = model.translationBadge, isActive {
-                translationPill(text: model.state == .transcribing ? "Перевожу…" : badge)
+                translationPill(text: model.state == .transcribing ? L10n.tr("overlay.translating") : badge)
                     .offset(y: OverlayController.pillSize.height / 2 + 12)
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
             } else if model.state == .recording && model.handsFree, let startedAt = model.recordingStartedAt {
@@ -389,7 +389,7 @@ struct PillView: View {
             Image(systemName: "mic.slash.fill")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(Color.orange)
-            Text("Микрофон молчит")
+            Text(L10n.tr("overlay.mic_silent"))
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.white.opacity(0.92))
         }

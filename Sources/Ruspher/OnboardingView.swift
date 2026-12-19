@@ -53,7 +53,7 @@ struct OnboardingView: View {
                 Spacer(minLength: 0)
 
                 HStack {
-                    Button("Настроить позже") { onFinish() }
+                    Button(L10n.tr("onboarding.later")) { onFinish() }
                         .buttonStyle(.borderless)
                         .foregroundStyle(.secondary)
 
@@ -62,7 +62,7 @@ struct OnboardingView: View {
                     Button {
                         onFinish()
                     } label: {
-                        Text("Начать диктовать")
+                        Text(L10n.tr("onboarding.start"))
                             .frame(minWidth: 132)
                     }
                     .buttonStyle(.borderedProminent)
@@ -124,7 +124,7 @@ struct OnboardingView: View {
             VStack(spacing: 5) {
                 Text("Ruspher")
                     .font(.system(size: 28, weight: .bold))
-                Text("Локальная диктовка на \(state.activeModel.name). Голос не покидает Mac.")
+                Text(L10n.tr("onboarding.subtitle", state.activeModel.name))
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
             }
@@ -136,11 +136,11 @@ struct OnboardingView: View {
             stepRow(
                 icon: "keyboard",
                 iconColor: Color(red: 0.58, green: 0.45, blue: 1.0),
-                title: "Говорите по удержанию",
-                subtitle: "Зажмите правый ⌥ в любом приложении и отпустите — текст вставится в поле.",
+                title: L10n.tr("onboarding.step1.title"),
+                subtitle: L10n.tr("onboarding.step1.subtitle", state.triggerKey.shortLabel),
                 trailing: AnyView(
                     HStack(spacing: 4) {
-                        KeyCap("Правый ⌥")
+                        KeyCap(state.triggerKey.shortLabel)
                     }
                 )
             )
@@ -150,10 +150,10 @@ struct OnboardingView: View {
             stepRow(
                 icon: "hand.raised.fill",
                 iconColor: state.axTrusted ? .green : .orange,
-                title: "Универсальный доступ",
+                title: L10n.tr("onboarding.step2.title"),
                 subtitle: state.axTrusted
-                    ? "Выдан. Глобальный хоткей и вставка текста работают."
-                    : "Нужен системе, чтобы ловить клавишу и вставлять текст в другие окна.",
+                    ? L10n.tr("onboarding.step2.granted")
+                    : L10n.tr("onboarding.step2.missing"),
                 trailing: AnyView(
                     Group {
                         if state.axTrusted {
@@ -161,7 +161,7 @@ struct OnboardingView: View {
                                 .font(.system(size: 19))
                                 .foregroundStyle(.green)
                         } else {
-                            Button("Разрешить") { onCheckPermissions() }
+                            Button(L10n.tr("onboarding.step2.allow")) { onCheckPermissions() }
                                 .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
                         }
@@ -174,10 +174,10 @@ struct OnboardingView: View {
             stepRow(
                 icon: "cpu",
                 iconColor: state.modelReady ? .green : Color(red: 0.32, green: 0.72, blue: 1.0),
-                title: "Модель \(state.activeModel.name)",
+                title: L10n.tr("onboarding.step3.title", state.activeModel.name),
                 subtitle: state.modelReady
-                    ? "Загружена и готова. Работает полностью офлайн."
-                    : "\(state.activeModel.sizeLabel), скачивается один раз в Application Support.",
+                    ? L10n.tr("onboarding.step3.ready")
+                    : L10n.tr("onboarding.step3.missing", state.activeModel.localizedSizeLabel),
                 trailing: AnyView(modelControl)
             )
         }
@@ -238,7 +238,7 @@ struct OnboardingView: View {
             HStack(spacing: 8) {
                 ProgressView()
                     .controlSize(.small)
-                Text("Загрузка…")
+                Text(L10n.tr("common.loading"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -247,7 +247,7 @@ struct OnboardingView: View {
                 .font(.system(size: 19))
                 .foregroundStyle(.green)
         } else {
-            Button("Скачать") { onDownload() }
+            Button(L10n.tr("common.download")) { onDownload() }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .disabled(state.modelDownloading)

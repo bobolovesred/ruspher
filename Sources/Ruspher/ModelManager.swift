@@ -16,6 +16,31 @@ struct ModelPreset: Codable, Identifiable, Equatable {
         return URL(string: remoteURLString)
     }
 
+    var localizedSubtitle: String {
+        switch id {
+        case "gigaam-v4": return L10n.tr("model.subtitle.gigaam")
+        case "parakeet-tdt-v3": return L10n.tr("model.subtitle.parakeet")
+        case "whisper-large-v3-turbo": return L10n.tr("model.subtitle.whisper_turbo")
+        case "whisper-small": return L10n.tr("model.subtitle.whisper_small")
+        case "qwen3-asr-0.6b": return L10n.tr("model.subtitle.qwen")
+        default:
+            if subtitle == "Своя ссылка" { return L10n.tr("model.subtitle.custom_url") }
+            if subtitle == "Локальный файл" { return L10n.tr("model.subtitle.local_file") }
+            return subtitle
+        }
+    }
+
+    var localizedSizeLabel: String {
+        if sizeLabel.hasSuffix(" МБ") {
+            let number = String(sizeLabel.dropLast(3))
+            return L10n.tr("model.size.mb_label", number)
+        }
+        if sizeLabel == "Локальная" {
+            return L10n.tr("model.size.local")
+        }
+        return sizeLabel
+    }
+
     /// Signature Metal orb accent color for this model during recording.
     var accentHex: UInt32 {
         switch id {
@@ -83,17 +108,17 @@ enum ModelManagerError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidURL:
-            return "Некорректная ссылка на модель"
+            return L10n.tr("model.error.invalid_url")
         case .httpStatus(let code):
-            return "Сервер вернул ошибку HTTP \(code)"
+            return L10n.tr("model.error.http_status", code)
         case .fileTooSmall:
-            return "Скачанный файл повреждён или слишком мал"
+            return L10n.tr("model.error.file_too_small")
         case .invalidFormat(let expected):
-            return "Файл не соответствует формату \(expected)"
+            return L10n.tr("model.error.invalid_format", expected)
         case .checksumMismatch:
-            return "Контрольная сумма SHA-256 не совпала — файл повреждён или подменён"
+            return L10n.tr("model.error.checksum_mismatch")
         case .missingRemoteURL:
-            return "У этой модели нет ссылки для скачивания"
+            return L10n.tr("model.error.missing_url")
         }
     }
 }
@@ -192,7 +217,7 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
             return nil
         }
         let mb = Double(size) / (1024 * 1024)
-        return String(format: "%.0f МБ", mb)
+        return L10n.tr("model.size.mb", mb)
     }
 
     // MARK: - Download
@@ -324,7 +349,7 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
 
         let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path)
         let bytes = (attrs?[.size] as? Int64) ?? 0
-        let sizeLabel = bytes > 0 ? String(format: "%.0f МБ", Double(bytes) / (1024 * 1024)) : "Локальная"
+        let sizeLabel = bytes > 0 ? L10n.tr("model.size.mb", Double(bytes) / (1024 * 1024)) : L10n.tr("model.size.local")
 
         let displayName = sourceURL.deletingPathExtension().lastPathComponent
         let preset = ModelPreset(

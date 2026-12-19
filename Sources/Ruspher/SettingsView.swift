@@ -8,13 +8,13 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
 
     var title: String {
         switch self {
-        case .general: return "Основное"
-        case .stats: return "Статистика"
-        case .models: return "Модели"
-        case .translator: return "Переводчик"
-        case .dictionary: return "Словарь"
-        case .history: return "История"
-        case .about: return "О приложении"
+        case .general: return L10n.tr("settings.section.general")
+        case .stats: return L10n.tr("settings.section.stats")
+        case .models: return L10n.tr("settings.section.models")
+        case .translator: return L10n.tr("settings.section.translator")
+        case .dictionary: return L10n.tr("settings.section.dictionary")
+        case .history: return L10n.tr("settings.section.history")
+        case .about: return L10n.tr("settings.section.about")
         }
     }
 
@@ -110,15 +110,15 @@ struct SettingsRootView: View {
         let color: Color = state.modelDownloading ? .blue : (ready ? .green : .orange)
         let label: String = {
             if state.modelDownloading {
-                return "Скачиваю \(Int(state.downloadProgress * 100))%"
+                return L10n.tr("settings.status.downloading", Int(state.downloadProgress * 100))
             }
             if !state.modelReady {
-                return "Модель не готова"
+                return L10n.tr("settings.status.model_not_ready")
             }
             if !state.axTrusted {
-                return "Нужен доступ"
+                return L10n.tr("settings.status.need_access")
             }
-            return "Готово к диктовке"
+            return L10n.tr("settings.status.ready")
         }()
 
         return Button {
@@ -175,9 +175,29 @@ struct SettingsRootView: View {
 
     private var general: some View {
         VStack(alignment: .leading, spacing: 20) {
-            header(title: "Основное", subtitle: "Распознавание, клавиши и поведение системы")
+            header(title: L10n.tr("general.title"), subtitle: L10n.tr("general.subtitle"))
 
-            SettingsSectionGroup(title: "Активная модель") {
+            SettingsSectionGroup(
+                title: L10n.tr("lang.label"),
+                footer: L10n.tr("lang.footer")
+            ) {
+                HStack {
+                    Text(L10n.tr("lang.label"))
+                        .font(.system(size: 13))
+                    Spacer()
+                    Picker("", selection: $state.appLanguage) {
+                        ForEach(AppLanguage.allCases) { lang in
+                            Text(lang.title).tag(lang)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 210)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+
+            SettingsSectionGroup(title: L10n.tr("general.active_model")) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
                         Circle()
@@ -186,20 +206,20 @@ struct SettingsRootView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(state.activeModel.name) · \(state.statusText)")
                                 .font(.system(size: 13, weight: .medium))
-                            Text("\(state.activeModel.subtitle) · Metal")
+                            Text("\(state.activeModel.localizedSubtitle) · Metal")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
 
-                        Button("Сменить…") { state.settingsSection = .models }
+                        Button(L10n.tr("general.change_model")) { state.settingsSection = .models }
                             .controlSize(.small)
 
                         if state.modelReady {
-                            Button("Перезагрузить") { onReload() }
+                            Button(L10n.tr("common.reload")) { onReload() }
                                 .controlSize(.small)
                         } else if !state.modelDownloading && state.activeModel.remoteURL != nil {
-                            Button("Скачать") { onDownloadModel(state.activeModel) }
+                            Button(L10n.tr("common.download")) { onDownloadModel(state.activeModel) }
                                 .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
                         }
@@ -208,7 +228,7 @@ struct SettingsRootView: View {
                     if state.modelDownloading && state.downloadingModelID == state.activeModelID {
                         VStack(alignment: .leading, spacing: 4) {
                             ProgressView(value: state.downloadProgress)
-                            Text("Скачиваю модель… \(Int(state.downloadProgress * 100))%")
+                            Text(L10n.tr("general.downloading_progress", Int(state.downloadProgress * 100)))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
@@ -227,26 +247,26 @@ struct SettingsRootView: View {
             }
 
             SettingsSectionGroup(
-                title: "Микрофон",
-                footer: "Если выбрать встроенный микрофон, AirPods не будут переключаться в режим гарнитуры во время диктовки."
+                title: L10n.tr("general.mic.title"),
+                footer: L10n.tr("general.mic.footer")
             ) {
                 HStack(spacing: 10) {
-                    Text("Устройство ввода")
+                    Text(L10n.tr("general.mic.device"))
                         .font(.system(size: 13))
                     Spacer()
                     Picker("", selection: $state.inputDeviceUID) {
-                        Text("Системный по умолчанию").tag("")
+                        Text(L10n.tr("general.mic.system_default")).tag("")
                         if !state.availableInputDevices.isEmpty {
                             Divider()
                             ForEach(state.availableInputDevices) { device in
-                                Text(device.isDefault ? "\(device.name) (по умолчанию)" : device.name)
+                                Text(device.isDefault ? L10n.tr("general.mic.device_default", device.name) : device.name)
                                     .tag(device.id)
                             }
                         }
                         if !state.inputDeviceUID.isEmpty,
                            !state.availableInputDevices.contains(where: { $0.id == state.inputDeviceUID }) {
                             Divider()
-                            Text("Не подключён (будет системный)").tag(state.inputDeviceUID)
+                            Text(L10n.tr("general.mic.disconnected")).tag(state.inputDeviceUID)
                         }
                     }
                     .labelsHidden()
@@ -259,17 +279,17 @@ struct SettingsRootView: View {
                             .font(.system(size: 12))
                     }
                     .buttonStyle(.borderless)
-                    .help("Обновить список микрофонов")
+                    .help(L10n.tr("general.mic.refresh"))
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
             }
             .onAppear { state.refreshInputDevices() }
 
-            SettingsSectionGroup(title: "Горячие клавиши") {
+            SettingsSectionGroup(title: L10n.tr("general.hotkeys.title")) {
                 VStack(spacing: 0) {
                     HStack {
-                        Text("Клавиша диктовки")
+                        Text(L10n.tr("general.hotkeys.trigger"))
                             .font(.system(size: 13))
                         Spacer()
                         Picker("", selection: $state.triggerKey) {
@@ -284,31 +304,31 @@ struct SettingsRootView: View {
                     .padding(.vertical, 10)
 
                     Divider().padding(.leading, 14)
-                    shortcutRow(keys: [state.triggerKey.shortLabel], title: "Удерживайте, чтобы говорить")
+                    shortcutRow(keys: [state.triggerKey.shortLabel], title: L10n.tr("general.hotkeys.hold"))
                     Divider().padding(.leading, 14)
-                    shortcutRow(keys: [state.triggerKey.shortLabel, state.triggerKey == .rightShift ? "⌥" : "⇧"], title: "Диктовка с переводом (\(state.translatorSettings.pairLabel))")
+                    shortcutRow(keys: [state.triggerKey.shortLabel, state.triggerKey == .rightShift ? "⌥" : "⇧"], title: L10n.tr("general.hotkeys.translate", state.translatorSettings.pairLabel))
                     Divider().padding(.leading, 14)
-                    shortcutRow(keys: ["\(state.triggerKey.shortLabel) ×2"], title: "Диктовка без удержания (hands-free)")
+                    shortcutRow(keys: ["\(state.triggerKey.shortLabel) ×2"], title: L10n.tr("general.hotkeys.hands_free"))
                     Divider().padding(.leading, 14)
-                    shortcutRow(keys: ["⌃", "⌥", "Space"], title: "Начать или остановить запись")
+                    shortcutRow(keys: ["⌃", "⌥", "Space"], title: L10n.tr("general.hotkeys.toggle"))
                     Divider().padding(.leading, 14)
-                    shortcutRow(keys: ["⌃", "⌥", "T"], title: "Начать или остановить перевод")
+                    shortcutRow(keys: ["⌃", "⌥", "T"], title: L10n.tr("general.hotkeys.toggle_translate"))
                     Divider().padding(.leading, 14)
-                    shortcutRow(keys: ["⌃", "⌥", "V"], title: "Повторно вставить последнюю диктовку")
+                    shortcutRow(keys: ["⌃", "⌥", "V"], title: L10n.tr("general.hotkeys.paste_last"))
                     Divider().padding(.leading, 14)
-                    shortcutRow(keys: ["⌃", "⌥", "H"], title: "Быстрая история (вставка / копирование)")
+                    shortcutRow(keys: ["⌃", "⌥", "H"], title: L10n.tr("general.hotkeys.quick_history"))
                     Divider().padding(.leading, 14)
-                    shortcutRow(keys: ["Esc"], title: "Отменить текущую диктовку")
+                    shortcutRow(keys: ["Esc"], title: L10n.tr("general.hotkeys.cancel"))
                 }
             }
 
             SettingsSectionGroup(
-                title: "Поведение",
-                footer: "Максимальная длительность одной диктовки — \(Int(AudioRecorder.maxRecordingSeconds / 60)) минут."
+                title: L10n.tr("general.behavior.title"),
+                footer: L10n.tr("general.behavior.footer", Int(AudioRecorder.maxRecordingSeconds / 60))
             ) {
                 VStack(spacing: 0) {
                     HStack {
-                        Text("Запускать при входе в систему")
+                        Text(L10n.tr("general.behavior.launch_at_login"))
                             .font(.system(size: 13))
                         Spacer()
                         Toggle("", isOn: Binding(
@@ -325,7 +345,7 @@ struct SettingsRootView: View {
                     Divider().padding(.leading, 14)
 
                     HStack {
-                        Text("Звуки начала и остановки записи")
+                        Text(L10n.tr("general.behavior.sounds"))
                             .font(.system(size: 13))
                         Spacer()
                         Toggle("", isOn: $state.playSound)
@@ -339,7 +359,7 @@ struct SettingsRootView: View {
                     Divider().padding(.leading, 14)
 
                     HStack {
-                        Text("Автопробел между фразами")
+                        Text(L10n.tr("general.behavior.auto_space"))
                             .font(.system(size: 13))
                         Spacer()
                         Toggle("", isOn: $state.autoSpace)
@@ -353,7 +373,7 @@ struct SettingsRootView: View {
                     Divider().padding(.leading, 14)
 
                     HStack {
-                        Text("Умный регистр в середине предложения")
+                        Text(L10n.tr("general.behavior.smart_case"))
                             .font(.system(size: 13))
                         Spacer()
                         Toggle("", isOn: $state.smartCase)
@@ -367,7 +387,7 @@ struct SettingsRootView: View {
                     Divider().padding(.leading, 14)
 
                     HStack {
-                        Text("Голосовые команды (новая строка, абзац)")
+                        Text(L10n.tr("general.behavior.voice_commands"))
                             .font(.system(size: 13))
                         Spacer()
                         Toggle("", isOn: $state.voiceCommands)
@@ -381,7 +401,7 @@ struct SettingsRootView: View {
                     Divider().padding(.leading, 14)
 
                     HStack {
-                        Text("Приглушать звук во время записи")
+                        Text(L10n.tr("general.behavior.duck_audio"))
                             .font(.system(size: 13))
                         Spacer()
                         Toggle("", isOn: $state.duckAudio)
@@ -395,17 +415,17 @@ struct SettingsRootView: View {
             }
 
             SettingsSectionGroup(
-                title: "Разрешения",
-                footer: "Нужен для глобального хоткея и вставки текста. Доступ к микрофону запрашивается автоматически."
+                title: L10n.tr("general.permissions.title"),
+                footer: L10n.tr("general.permissions.footer")
             ) {
                 HStack(spacing: 10) {
                     Circle()
                         .fill(state.axTrusted ? Color.green : Color.red)
                         .frame(width: 8, height: 8)
-                    Text(state.axTrusted ? "Универсальный доступ выдан" : "Универсальный доступ не выдан")
+                    Text(state.axTrusted ? L10n.tr("general.permissions.granted") : L10n.tr("general.permissions.missing"))
                         .font(.system(size: 13, weight: .medium))
                     Spacer()
-                    Button(state.axTrusted ? "Проверить" : "Открыть настройки") { onCheckPermissions() }
+                    Button(state.axTrusted ? L10n.tr("general.permissions.check") : L10n.tr("general.permissions.open")) { onCheckPermissions() }
                         .controlSize(.small)
                 }
                 .padding(.horizontal, 14)
@@ -432,8 +452,8 @@ struct SettingsRootView: View {
     private var modelsSection: some View {
         VStack(alignment: .leading, spacing: 20) {
             header(
-                title: "Модели",
-                subtitle: "Горячая замена без перезапуска. Все модели работают локально на Metal."
+                title: L10n.tr("models.title"),
+                subtitle: L10n.tr("models.subtitle")
             )
 
             if let error = state.lastError {
@@ -450,7 +470,7 @@ struct SettingsRootView: View {
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.red.opacity(0.08)))
             }
 
-            SettingsSectionGroup(title: "Доступные модели") {
+            SettingsSectionGroup(title: L10n.tr("models.available")) {
                 VStack(spacing: 0) {
                     ForEach(Array(state.models.enumerated()), id: \.element.id) { index, preset in
                         if index > 0 {
@@ -462,8 +482,8 @@ struct SettingsRootView: View {
             }
 
             SettingsSectionGroup(
-                title: "Добавить свою модель",
-                footer: "Подходят прямые ссылки на GGUF для transcribe.cpp (например, с Hugging Face) или локальные файлы .gguf / .bin."
+                title: L10n.tr("models.custom.title"),
+                footer: L10n.tr("models.custom.footer")
             ) {
                 VStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 10) {
@@ -471,10 +491,10 @@ struct SettingsRootView: View {
                             .textFieldStyle(.roundedBorder)
 
                         HStack(spacing: 8) {
-                            TextField("Название (необязательно)", text: $state.customModelName)
+                            TextField(L10n.tr("models.custom.name_placeholder"), text: $state.customModelName)
                                 .textFieldStyle(.roundedBorder)
 
-                            Button("Скачать") {
+                            Button(L10n.tr("common.download")) {
                                 onAddCustomModel(state.customModelName, state.customModelURL)
                             }
                             .buttonStyle(.borderedProminent)
@@ -492,7 +512,7 @@ struct SettingsRootView: View {
                     Divider().padding(.leading, 14)
 
                     HStack(spacing: 10) {
-                        Button("Выбрать локальный файл (.gguf / .bin)…") {
+                        Button(L10n.tr("models.custom.import_local")) {
                             onImportLocalModel()
                         }
                         .controlSize(.small)
@@ -500,7 +520,7 @@ struct SettingsRootView: View {
 
                         Spacer()
 
-                        Button("Открыть папку моделей") {
+                        Button(L10n.tr("models.custom.open_folder")) {
                             try? FileManager.default.createDirectory(
                                 at: ModelManager.shared.modelsDirectory,
                                 withIntermediateDirectories: true
@@ -523,7 +543,7 @@ struct SettingsRootView: View {
         let isPresent = ModelManager.shared.isPresent(preset)
         let isDownloadingThis = state.modelDownloading && state.downloadingModelID == preset.id
         let isLoadingThis = isActive && state.modelLoading
-        let sizeText = ModelManager.shared.downloadedFileSizeLabel(for: preset) ?? preset.sizeLabel
+        let sizeText = ModelManager.shared.downloadedFileSizeLabel(for: preset) ?? preset.localizedSizeLabel
 
         return HStack(spacing: 12) {
             Group {
@@ -552,7 +572,7 @@ struct SettingsRootView: View {
                     Text(preset.name)
                         .font(.system(size: 13, weight: .semibold))
                     if isActive && state.modelReady {
-                        Text("Активна")
+                        Text(L10n.tr("models.badge.active"))
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(Color.accentColor)
                             .padding(.horizontal, 6)
@@ -560,7 +580,7 @@ struct SettingsRootView: View {
                             .background(Capsule().fill(Color.accentColor.opacity(0.12)))
                     }
                     if preset.isCustom {
-                        Text("Своя")
+                        Text(L10n.tr("models.badge.custom"))
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 6)
@@ -569,7 +589,7 @@ struct SettingsRootView: View {
                     }
                 }
 
-                Text("\(preset.subtitle) · \(sizeText)")
+                Text("\(preset.localizedSubtitle) · \(sizeText)")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -592,18 +612,18 @@ struct SettingsRootView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.borderless)
-                    .help("Отменить скачивание")
+                    .help(L10n.tr("models.cancel_download"))
                 }
             } else if isPresent {
                 HStack(spacing: 8) {
                     if isActive {
-                        Button(isLoadingThis ? "Загрузка…" : "Перезагрузить") {
+                        Button(isLoadingThis ? L10n.tr("common.loading") : L10n.tr("common.reload")) {
                             onSelectModel(preset)
                         }
                         .controlSize(.small)
                         .disabled(state.modelLoading || state.modelDownloading)
                     } else {
-                        Button("Выбрать") {
+                        Button(L10n.tr("models.select")) {
                             onSelectModel(preset)
                         }
                         .buttonStyle(.borderedProminent)
@@ -620,14 +640,14 @@ struct SettingsRootView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.borderless)
-                        .help("Удалить модель с диска")
+                        .help(L10n.tr("models.delete_help"))
                         .disabled(state.modelLoading || state.modelDownloading)
                     }
                 }
             } else {
                 HStack(spacing: 8) {
                     if preset.remoteURL != nil {
-                        Button("Скачать") {
+                        Button(L10n.tr("common.download")) {
                             onDownloadModel(preset)
                         }
                         .controlSize(.small)
@@ -653,21 +673,21 @@ struct SettingsRootView: View {
 
     private var dictionary: some View {
         VStack(alignment: .leading, spacing: 20) {
-            header(title: "Словарь замен", subtitle: "Автоматическая поправка терминов после распознавания")
+            header(title: L10n.tr("dict.title"), subtitle: L10n.tr("dict.subtitle"))
 
             SettingsSectionGroup(
-                title: "Правила замены",
-                footer: "Например: «гитхаб» → GitHub, «гигаем» → GigaAM. Срабатывает сразу перед вставкой текста."
+                title: L10n.tr("dict.rules.title"),
+                footer: L10n.tr("dict.rules.footer")
             ) {
                 VStack(spacing: 0) {
                     ForEach($state.replacements) { $rule in
                         HStack(spacing: 10) {
-                            TextField("как слышится", text: $rule.from)
+                            TextField(L10n.tr("dict.from_placeholder"), text: $rule.from)
                                 .textFieldStyle(.roundedBorder)
                             Image(systemName: "arrow.right")
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(.tertiary)
-                            TextField("как писать", text: $rule.to)
+                            TextField(L10n.tr("dict.to_placeholder"), text: $rule.to)
                                 .textFieldStyle(.roundedBorder)
                             Button {
                                 state.replacements.removeAll { $0.id == rule.id }
@@ -677,7 +697,7 @@ struct SettingsRootView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.borderless)
-                            .help("Удалить правило")
+                            .help(L10n.tr("dict.delete_rule"))
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
@@ -691,7 +711,7 @@ struct SettingsRootView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "plus.circle.fill")
                                 .foregroundStyle(Color.accentColor)
-                            Text("Добавить правило")
+                            Text(L10n.tr("dict.add_rule"))
                                 .font(.system(size: 13, weight: .medium))
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -708,10 +728,10 @@ struct SettingsRootView: View {
     private var historySection: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .firstTextBaseline) {
-                header(title: "История", subtitle: "\(history.entries.count) диктовок сохранено локально")
+                header(title: L10n.tr("history.title"), subtitle: L10n.tr("history.subtitle", L10n.pluralDictations(history.entries.count)))
                 Spacer()
                 if !history.entries.isEmpty {
-                    Button("Очистить всё") { history.clear() }
+                    Button(L10n.tr("history.clear_all")) { history.clear() }
                         .controlSize(.small)
                 }
             }
@@ -720,7 +740,7 @@ struct SettingsRootView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
-                TextField("Поиск по истории", text: $state.settingsQuery)
+                TextField(L10n.tr("history.search"), text: $state.settingsQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                 if !state.settingsQuery.isEmpty {
@@ -749,7 +769,7 @@ struct SettingsRootView: View {
                     Image(systemName: history.entries.isEmpty ? "waveform" : "magnifyingglass")
                         .font(.system(size: 24))
                         .foregroundStyle(.tertiary)
-                    Text(history.entries.isEmpty ? "Пока пусто. Надиктуйте первый текст." : "Ничего не найдено")
+                    Text(history.entries.isEmpty ? L10n.tr("history.empty") : L10n.tr("history.no_results"))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -803,7 +823,7 @@ struct SettingsRootView: View {
                     Text("·")
                     Text(entry.date, style: .relative)
                     Text("·")
-                    Text(String(format: "%.1f с", entry.duration))
+                    Text(L10n.tr("history.duration_sec", entry.duration))
                         .monospacedDigit()
                 }
                 .font(.system(size: 11))
@@ -827,7 +847,7 @@ struct SettingsRootView: View {
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.borderless)
-                .help("Скопировать")
+                .help(L10n.tr("common.copy"))
 
                 Button {
                     history.delete(entry.id)
@@ -838,7 +858,7 @@ struct SettingsRootView: View {
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.borderless)
-                .help("Удалить")
+                .help(L10n.tr("common.delete"))
             }
         }
         .padding(.horizontal, 14)
@@ -858,7 +878,7 @@ struct SettingsRootView: View {
             ?? "transcribe.cpp · ggml / Metal"
 
         return VStack(alignment: .leading, spacing: 20) {
-            header(title: "О приложении", subtitle: "Локальная диктовка без облака и подписок")
+            header(title: L10n.tr("about.title"), subtitle: L10n.tr("about.subtitle"))
 
             SettingsSectionGroup {
                 HStack(spacing: 16) {
@@ -880,7 +900,7 @@ struct SettingsRootView: View {
                                 .padding(.vertical, 2)
                                 .background(Capsule().fill(Color.primary.opacity(0.07)))
                         }
-                        Text("Распознавание речи работает полностью на Apple Silicon через Metal. Аудио никогда не покидает этот Mac.")
+                        Text(L10n.tr("about.description"))
                             .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -889,7 +909,7 @@ struct SettingsRootView: View {
                 .padding(16)
             }
 
-            SettingsSectionGroup(title: "Компоненты") {
+            SettingsSectionGroup(title: L10n.tr("about.components")) {
                 VStack(spacing: 0) {
                     creditRow("GigaAM-v4", "Sber · MIT")
                     Divider().padding(.leading, 14)
@@ -899,11 +919,11 @@ struct SettingsRootView: View {
                     Divider().padding(.leading, 14)
                     creditRow("Qwen3-ASR", "Alibaba · Apache 2.0")
                     Divider().padding(.leading, 14)
-                    creditRow("Инференс", engineDetail)
+                    creditRow(L10n.tr("about.inference"), engineDetail)
                     Divider().padding(.leading, 14)
-                    creditRow("Оверлей", "Native Metal · CrystalizedBall")
+                    creditRow(L10n.tr("about.overlay"), "Native Metal · CrystalizedBall")
                     Divider().padding(.leading, 14)
-                    creditRow("Лицензия", "MIT")
+                    creditRow(L10n.tr("about.license"), "MIT")
                 }
             }
 
@@ -914,14 +934,14 @@ struct SettingsRootView: View {
                             .font(.system(size: 20))
                             .foregroundStyle(Color.accentColor)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Доступно обновление v\(update.version)")
+                            Text(L10n.tr("about.update.title", update.version))
                                 .font(.system(size: 13, weight: .semibold))
-                            Text("Новая версия опубликована на GitHub Releases.")
+                            Text(L10n.tr("about.update.subtitle"))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("Скачать") {
+                        Button(L10n.tr("common.download")) {
                             NSWorkspace.shared.open(update.releaseURL)
                         }
                         .buttonStyle(.borderedProminent)
@@ -938,8 +958,8 @@ struct SettingsRootView: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if status.contains("приватный") {
-                        Button("Открыть релизы") {
+                    if state.updateRepoPrivate {
+                        Button(L10n.tr("about.update.open_releases")) {
                             NSWorkspace.shared.open(UpdateChecker.releasesPageURL)
                         }
                         .controlSize(.small)
@@ -954,21 +974,26 @@ struct SettingsRootView: View {
                 Spacer()
                 Button {
                     state.checkingForUpdates = true
-                    state.updateStatusMessage = "Проверяю обновления…"
+                    state.updateRepoPrivate = false
+                    state.updateStatusMessage = L10n.tr("about.update.checking")
                     UpdateChecker.checkIfNeeded(force: true) { outcome in
                         state.checkingForUpdates = false
                         switch outcome {
                         case .available(let info):
                             state.availableUpdate = info
-                            state.updateStatusMessage = "Найдена новая версия v\(info.version)."
+                            state.updateRepoPrivate = false
+                            state.updateStatusMessage = L10n.tr("about.update.found", info.version)
                         case .upToDate(let current):
                             state.availableUpdate = nil
-                            state.updateStatusMessage = "Установлена последняя версия (v\(current))."
+                            state.updateRepoPrivate = false
+                            state.updateStatusMessage = L10n.tr("about.update.up_to_date", current)
                         case .unavailablePrivateOrNotFound:
                             state.availableUpdate = nil
-                            state.updateStatusMessage = "Репозиторий приватный — GitHub API недоступен без токена."
+                            state.updateRepoPrivate = true
+                            state.updateStatusMessage = L10n.tr("about.update.private")
                         case .failed(let message):
-                            state.updateStatusMessage = "Не удалось проверить: \(message)"
+                            state.updateRepoPrivate = false
+                            state.updateStatusMessage = L10n.tr("about.update.failed", message)
                         }
                     }
                 } label: {
@@ -976,12 +1001,12 @@ struct SettingsRootView: View {
                         ProgressView()
                             .controlSize(.mini)
                     } else {
-                        Text("Проверить обновления")
+                        Text(L10n.tr("about.update.check_button"))
                     }
                 }
                 .disabled(state.checkingForUpdates)
                 .controlSize(.small)
-                Button("Показать лог в Finder") {
+                Button(L10n.tr("about.show_log")) {
                     NSWorkspace.shared.activateFileViewerSelecting([Log.fileURL])
                 }
                 .controlSize(.small)

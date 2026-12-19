@@ -9,7 +9,7 @@ enum AudioFile {
 
         guard let sourceBuffer = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: frameCount) else {
             throw NSError(domain: "Ruspher", code: 2, userInfo: [
-                NSLocalizedDescriptionKey: "Не удалось прочитать аудио"
+                NSLocalizedDescriptionKey: L10n.tr("model.error.audio_read")
             ])
         }
 

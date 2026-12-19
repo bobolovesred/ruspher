@@ -10,6 +10,7 @@ struct Replacement: Codable, Identifiable, Equatable {
 /// Shared, observable application state (settings + model status).
 final class AppState: ObservableObject {
     private enum Keys {
+        static let appLanguage = "appLanguage"
         static let replacements = "replacements"
         static let playSound = "playSound"
         static let autoSpace = "autoSpace"
@@ -31,6 +32,14 @@ final class AppState: ObservableObject {
     private let secretStore: SecretStoring
     private var isInitialized = false
 
+    @Published var appLanguage: AppLanguage = .system {
+        didSet {
+            guard isInitialized else { return }
+            defaults.set(appLanguage.rawValue, forKey: Keys.appLanguage)
+            L10n.overrideLanguage = appLanguage
+            refreshStatusText()
+        }
+    }
     @Published var replacements: [Replacement] = [] {
         didSet {
             guard isInitialized else { return }
@@ -147,7 +156,9 @@ final class AppState: ObservableObject {
     @Published var modelDownloading: Bool = false
     @Published var downloadingModelID: String?
     @Published var downloadProgress: Double = 0
-    @Published var statusText: String = "Модель не загружена"
+    @Published var statusText: String = L10n.tr("model.status.not_loaded")
+    var statusTextKey: String = "model.status.not_loaded"
+    var statusTextArg: String? = nil
     @Published var loadedArch: String?
     @Published var lastError: String?
     @Published var axTrusted: Bool = false
@@ -161,6 +172,21 @@ final class AppState: ObservableObject {
     @Published var availableUpdate: AppUpdateInfo?
     @Published var checkingForUpdates: Bool = false
     @Published var updateStatusMessage: String?
+    @Published var updateRepoPrivate: Bool = false
+
+    func setStatus(key: String, arg: String? = nil) {
+        statusTextKey = key
+        statusTextArg = arg
+        refreshStatusText()
+    }
+
+    func refreshStatusText() {
+        if let arg = statusTextArg {
+            statusText = L10n.tr(statusTextKey, arg)
+        } else {
+            statusText = L10n.tr(statusTextKey)
+        }
+    }
 
     var activeModel: ModelPreset {
         models.first(where: { $0.id == activeModelID }) ?? ModelPreset.builtIn[0]
@@ -182,6 +208,13 @@ final class AppState: ObservableObject {
     ) {
         self.defaults = defaults
         self.secretStore = secretStore
+
+        if let rawLang = defaults.string(forKey: Keys.appLanguage),
+           let parsedLang = AppLanguage(rawValue: rawLang) {
+            appLanguage = parsedLang
+        }
+        L10n.overrideLanguage = appLanguage
+        statusText = L10n.tr("model.status.not_loaded")
 
         playSound = (defaults.object(forKey: Keys.playSound) as? Bool) ?? true
         autoSpace = (defaults.object(forKey: Keys.autoSpace) as? Bool) ?? true

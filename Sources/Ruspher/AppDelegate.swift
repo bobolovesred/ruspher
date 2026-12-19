@@ -114,29 +114,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Ruspher")
         image?.isTemplate = true
         item.button?.image = image
+        statusItem = item
+        rebuildStatusMenu()
+    }
 
+    private func rebuildStatusMenu() {
         let menu = NSMenu()
 
-        let updateItem = NSMenuItem(title: "Доступно обновление…", action: #selector(openUpdatePage), keyEquivalent: "")
+        let updateItem = NSMenuItem(
+            title: state.availableUpdate.map { L10n.tr("menu.update_available_version", $0.version) }
+                ?? L10n.tr("menu.update_available"),
+            action: #selector(openUpdatePage),
+            keyEquivalent: ""
+        )
         updateItem.image = menuSymbol("arrow.down.circle.fill")
         updateItem.target = self
-        updateItem.isHidden = true
+        updateItem.isHidden = state.availableUpdate == nil
         menu.addItem(updateItem)
         updateMenuItem = updateItem
 
         let updateSep = NSMenuItem.separator()
-        updateSep.isHidden = true
+        updateSep.isHidden = state.availableUpdate == nil
         menu.addItem(updateSep)
         updateSeparatorItem = updateSep
 
-        let dictate = NSMenuItem(title: "Диктовать", action: #selector(toggleDictation), keyEquivalent: " ")
+        let dictate = NSMenuItem(title: L10n.tr("menu.dictate"), action: #selector(toggleDictation), keyEquivalent: " ")
         dictate.keyEquivalentModifierMask = [.control, .option]
         dictate.image = menuSymbol("mic.fill")
         dictate.target = self
         menu.addItem(dictate)
 
         let translateItem = NSMenuItem(
-            title: "Диктовать с переводом (\(state.translatorSettings.pairLabel))",
+            title: L10n.tr("menu.dictate_translate", state.translatorSettings.pairLabel),
             action: #selector(toggleTranslateDictation),
             keyEquivalent: "t"
         )
@@ -146,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(translateItem)
         translateDictateItem = translateItem
 
-        let pasteLast = NSMenuItem(title: "Вставить последнюю диктовку", action: #selector(pasteLastTranscript), keyEquivalent: "v")
+        let pasteLast = NSMenuItem(title: L10n.tr("menu.paste_last"), action: #selector(pasteLastTranscript), keyEquivalent: "v")
         pasteLast.keyEquivalentModifierMask = [.control, .option]
         pasteLast.image = menuSymbol("text.insert")
         pasteLast.target = self
@@ -154,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(pasteLast)
         pasteLastItem = pasteLast
 
-        let quickHistoryItem = NSMenuItem(title: "Быстрая история…", action: #selector(toggleQuickHistory), keyEquivalent: "h")
+        let quickHistoryItem = NSMenuItem(title: L10n.tr("menu.quick_history"), action: #selector(toggleQuickHistory), keyEquivalent: "h")
         quickHistoryItem.keyEquivalentModifierMask = [.control, .option]
         quickHistoryItem.image = menuSymbol("bolt.fill")
         quickHistoryItem.target = self
@@ -162,22 +171,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         menu.addItem(.separator())
 
-        let settings = NSMenuItem(title: "Настройки…", action: #selector(openSettings), keyEquivalent: ",")
+        let settings = NSMenuItem(title: L10n.tr("menu.settings"), action: #selector(openSettings), keyEquivalent: ",")
         settings.image = menuSymbol("slider.horizontal.3")
         settings.target = self
         menu.addItem(settings)
 
-        let historyItem = NSMenuItem(title: "История…", action: #selector(openHistory), keyEquivalent: "")
+        let historyItem = NSMenuItem(title: L10n.tr("menu.history"), action: #selector(openHistory), keyEquivalent: "")
         historyItem.image = menuSymbol("clock.arrow.circlepath")
         historyItem.target = self
         menu.addItem(historyItem)
 
-        let statsItem = NSMenuItem(title: "Статистика…", action: #selector(openStats), keyEquivalent: "")
+        let statsItem = NSMenuItem(title: L10n.tr("menu.stats"), action: #selector(openStats), keyEquivalent: "")
         statsItem.image = menuSymbol("chart.bar.xaxis")
         statsItem.target = self
         menu.addItem(statsItem)
 
-        let copyLast = NSMenuItem(title: "Скопировать последнюю диктовку", action: #selector(copyLastTranscript), keyEquivalent: "")
+        let copyLast = NSMenuItem(title: L10n.tr("menu.copy_last"), action: #selector(copyLastTranscript), keyEquivalent: "")
         copyLast.image = menuSymbol("doc.on.doc")
         copyLast.target = self
         copyLast.isEnabled = false
@@ -186,7 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         menu.addItem(.separator())
 
-        let modelItem = NSMenuItem(title: "Модель не загружена", action: nil, keyEquivalent: "")
+        let modelItem = NSMenuItem(title: L10n.tr("menu.model_not_loaded"), action: nil, keyEquivalent: "")
         modelItem.image = menuSymbol("cpu")
         let submenu = NSMenu()
         modelItem.submenu = submenu
@@ -196,12 +205,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         menu.addItem(.separator())
 
-        let quit = NSMenuItem(title: "Выход", action: #selector(quit), keyEquivalent: "q")
+        let quit = NSMenuItem(title: L10n.tr("menu.quit"), action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
 
-        item.menu = menu
-        statusItem = item
+        statusItem?.menu = menu
+        refreshMenu()
     }
 
     private func menuSymbol(_ name: String) -> NSImage? {
@@ -242,6 +251,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _, _, _ in
                 self?.refreshMenu()
+            }
+            .store(in: &cancellables)
+
+        state.$appLanguage
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.rebuildStatusMenu()
+                self?.onboardingWindow?.title = L10n.tr("onboarding.window_title")
             }
             .store(in: &cancellables)
 
@@ -310,7 +328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         quickHistory.onCopy = { [weak self] text in
             TextInserter.copyToClipboard(text)
-            self?.overlay.message("Скопировано", autoHide: 1.2)
+            self?.overlay.message(L10n.tr("overlay.copied"), autoHide: 1.2)
         }
     }
 
@@ -320,7 +338,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             UpdateChecker.checkIfNeeded { outcome in
                 guard let self, case .available(let info) = outcome else { return }
                 self.state.availableUpdate = info
-                self.updateMenuItem?.title = "Доступно обновление v\(info.version)…"
+                self.updateMenuItem?.title = L10n.tr("menu.update_available_version", info.version)
                 self.updateMenuItem?.isHidden = false
                 self.updateSeparatorItem?.isHidden = false
             }
@@ -360,7 +378,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         AVCaptureDevice.requestAccess(for: .audio) { granted in
             guard !granted else { return }
             DispatchQueue.main.async {
-                self.overlay.message("Нет микрофона", autoHide: 3)
+                self.overlay.message(L10n.tr("overlay.no_mic"), autoHide: 3)
             }
         }
 
@@ -376,16 +394,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func promptAccessibility() {
         let alert = NSAlert()
-        alert.messageText = "Ruspher нужен Универсальный доступ"
-        alert.informativeText = """
-        Без этого не работают глобальный хоткей (правый ⌥) и вставка текста в другие приложения.
-
-        1. Откройте System Settings → Privacy & Security → Accessibility
-        2. Включите Ruspher (или добавьте через «+»)
-        3. Полностью закройте и снова откройте Ruspher
-        """
-        alert.addButton(withTitle: "Открыть настройки")
-        alert.addButton(withTitle: "Позже")
+        alert.messageText = L10n.tr("alert.ax.title")
+        alert.informativeText = L10n.tr("alert.ax.body")
+        alert.addButton(withTitle: L10n.tr("alert.ax.open_settings"))
+        alert.addButton(withTitle: L10n.tr("alert.ax.later"))
         if alert.runModal() == .alertFirstButtonReturn {
             openAccessibilitySettings()
         }
@@ -408,7 +420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if trusted {
                 self.hotkey.stop()
                 self.hotkey.start()
-                self.overlay.message("Доступ выдан", autoHide: 2.5)
+                self.overlay.message(L10n.tr("overlay.access_granted"), autoHide: 2.5)
             }
         }
     }
@@ -428,12 +440,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func refreshMenu() {
         let active = state.activeModel
         modelStatusItem?.title = state.modelReady
-            ? "\(active.name) · готова"
+            ? L10n.tr("menu.model_ready_named", active.name)
             : state.statusText
         modelStatusItem?.image = menuSymbol(state.modelReady ? "checkmark.circle" : "cpu")
         copyLastItem?.isEnabled = !lastTranscript.isEmpty || !history.entries.isEmpty
         pasteLastItem?.isEnabled = !lastTranscript.isEmpty || !history.entries.isEmpty
-        translateDictateItem?.title = "Диктовать с переводом (\(state.translatorSettings.pairLabel))"
+        translateDictateItem?.title = L10n.tr("menu.dictate_translate", state.translatorSettings.pairLabel)
         translateDictateItem?.isHidden = !state.translatorEnabled
 
         guard let submenu = modelSubmenu else { return }
@@ -442,7 +454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for preset in state.models {
             let downloaded = ModelManager.shared.isPresent(preset)
             let isActive = preset.id == active.id
-            let title = downloaded ? preset.name : "\(preset.name) (скачать)"
+            let title = downloaded ? preset.name : L10n.tr("menu.model_download_suffix", preset.name)
             let item = NSMenuItem(title: title, action: #selector(selectModelFromMenu(_:)), keyEquivalent: "")
             item.representedObject = preset.id
             item.target = self
@@ -453,7 +465,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         submenu.addItem(.separator())
 
-        let manage = NSMenuItem(title: "Управление моделями…", action: #selector(openModels), keyEquivalent: "")
+        let manage = NSMenuItem(title: L10n.tr("menu.manage_models"), action: #selector(openModels), keyEquivalent: "")
         manage.image = menuSymbol("square.stack.3d.up")
         manage.target = self
         submenu.addItem(manage)
@@ -485,7 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard phase == .idle else { return }
         let text = !lastTranscript.isEmpty ? lastTranscript : (history.entries.first?.text ?? "")
         guard !text.isEmpty else {
-            overlay.message("История пуста", autoHide: 1.4)
+            overlay.message(L10n.tr("overlay.history_empty"), autoHide: 1.4)
             return
         }
         insertTextOrCopy(text)
@@ -501,10 +513,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let self else { return }
             Log.write("manual insert=\(inserted) axTrusted=\(TextInserter.isAccessibilityTrusted())")
             if inserted {
-                self.overlay.message("Вставлено", autoHide: 1.0)
+                self.overlay.message(L10n.tr("overlay.inserted"), autoHide: 1.0)
             } else {
                 TextInserter.copyToClipboard(text)
-                self.overlay.message("Текст в буфере", autoHide: 2.2)
+                self.overlay.message(L10n.tr("overlay.clipboard_fallback"), autoHide: 2.2)
             }
         }
     }
@@ -513,7 +525,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let text = !lastTranscript.isEmpty ? lastTranscript : (history.entries.first?.text ?? "")
         guard !text.isEmpty else { return }
         TextInserter.copyToClipboard(text)
-        overlay.message("Скопировано", autoHide: 1.2)
+        overlay.message(L10n.tr("overlay.copied"), autoHide: 1.2)
     }
 
     // MARK: - Dictation
@@ -533,7 +545,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         switch phase {
         case .idle:
             guard state.translatorEnabled else {
-                overlay.message("Переводчик выключен", autoHide: 1.8)
+                overlay.message(L10n.tr("overlay.translator_disabled"), autoHide: 1.8)
                 state.settingsSection = .translator
                 showSettings()
                 return
@@ -552,11 +564,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard state.modelReady else {
             Log.write("begin blocked: modelReady=false modelPresent=\(ModelManager.shared.isModelPresent) engineReady=\(engine.isReady)")
             if !ModelManager.shared.isModelPresent {
-                overlay.message("Нет модели", autoHide: 2)
+                overlay.message(L10n.tr("overlay.no_model"), autoHide: 2)
                 state.settingsSection = .models
                 showSettings()
             } else if !engine.isReady {
-                overlay.message("Загрузка…", autoHide: 1.6)
+                overlay.message(L10n.tr("common.loading"), autoHide: 1.6)
                 models.loadModel(state.activeModel, notify: false)
             }
             return
@@ -564,7 +576,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         guard state.axTrusted else {
             Log.write("begin blocked: no accessibility")
-            overlay.message("Нужен доступ", autoHide: 2.5)
+            overlay.message(L10n.tr("overlay.need_access"), autoHide: 2.5)
             showSettings()
             return
         }
@@ -687,7 +699,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                         guard !trimmed.isEmpty else {
                             self.phase = .idle
                             self.overlay.model.translationBadge = nil
-                            self.overlay.message("Тишина", autoHide: 1.4)
+                            self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.4)
                             return
                         }
                         let prepared = self.state.applyReplacements(to: trimmed)
@@ -711,7 +723,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                     let nsError = error as NSError
                                     Log.write("translation failed: \(nsError.domain)#\(nsError.code) \(nsError.localizedDescription)")
                                     await MainActor.run {
-                                        let shortError = (error as? TranslatorError).map { _ in error.localizedDescription } ?? "Ошибка перевода"
+                                        let shortError = (error as? TranslatorError).map { _ in error.localizedDescription } ?? L10n.tr("overlay.translation_error")
                                         self.finishInsertion(
                                             text: prepared,
                                             duration: duration,
@@ -735,7 +747,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                         print("Ruspher: transcription failed: \(error)")
                         self.phase = .idle
                         self.overlay.model.translationBadge = nil
-                        self.overlay.message("Ошибка", autoHide: 2.2)
+                        self.overlay.message(L10n.tr("overlay.error"), autoHide: 2.2)
                     }
                 }
             }
@@ -770,7 +782,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Log.write("inserted=\(inserted) axTrusted=\(TextInserter.isAccessibilityTrusted())")
             if !inserted {
                 TextInserter.copyToClipboard(final)
-                self.overlay.message("Текст в буфере", autoHide: 2.5)
+                self.overlay.message(L10n.tr("overlay.clipboard_fallback"), autoHide: 2.5)
                 self.phase = .idle
                 return
             }
@@ -780,7 +792,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.overlay.message(warningMessage, autoHide: 3.0)
             } else if self.hitRecordingLimit {
                 let minutes = Int(AudioRecorder.maxRecordingSeconds / 60)
-                self.overlay.message("Лимит записи \(minutes) мин", autoHide: 2.5)
+                self.overlay.message(L10n.tr("overlay.limit_reached", minutes), autoHide: 2.5)
             } else {
                 self.overlay.hide()
             }
@@ -868,7 +880,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     let changed = LaunchAtLogin.set(enabled)
                     self.state.launchAtLogin = LaunchAtLogin.isEnabled
                     if !changed {
-                        self.state.lastError = "Не удалось изменить автозапуск. Попробуйте перенести Ruspher в /Applications."
+                        self.state.lastError = L10n.tr("general.behavior.launch_error")
                     }
                 }
             )
@@ -903,7 +915,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
             let controller = NSHostingController(rootView: view)
             let window = NSWindow(contentViewController: controller)
-            window.title = "Добро пожаловать в Ruspher"
+            window.title = L10n.tr("onboarding.window_title")
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.isMovableByWindowBackground = true
@@ -937,7 +949,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let trusted = TextInserter.isAccessibilityTrusted(prompt: true)
         state.axTrusted = trusted
         if trusted {
-            overlay.message("Доступ есть", autoHide: 1.2)
+            overlay.message(L10n.tr("overlay.access_granted"), autoHide: 1.2)
             return
         }
         promptAccessibility()

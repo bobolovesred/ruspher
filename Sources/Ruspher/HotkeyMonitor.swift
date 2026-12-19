@@ -34,23 +34,23 @@ enum TriggerKey: String, CaseIterable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .rightOption: return "Правый ⌥ (Option)"
-        case .leftOption: return "Левый ⌥ (Option)"
-        case .rightCommand: return "Правый ⌘ (Command)"
-        case .fn: return "Fn (🌐)"
-        case .rightShift: return "Правый ⇧ (Shift)"
-        case .leftControl: return "Левый ⌃ (Control)"
+        case .rightOption: return L10n.tr("trigger.right_option")
+        case .leftOption: return L10n.tr("trigger.left_option")
+        case .rightCommand: return L10n.tr("trigger.right_command")
+        case .fn: return L10n.tr("trigger.fn")
+        case .rightShift: return L10n.tr("trigger.right_shift")
+        case .leftControl: return L10n.tr("trigger.left_control")
         }
     }
 
     var shortLabel: String {
         switch self {
-        case .rightOption: return "Правый ⌥"
-        case .leftOption: return "Левый ⌥"
-        case .rightCommand: return "Правый ⌘"
-        case .fn: return "Fn"
-        case .rightShift: return "Правый ⇧"
-        case .leftControl: return "Левый ⌃"
+        case .rightOption: return L10n.tr("trigger.short.right_option")
+        case .leftOption: return L10n.tr("trigger.short.left_option")
+        case .rightCommand: return L10n.tr("trigger.short.right_command")
+        case .fn: return L10n.tr("trigger.short.fn")
+        case .rightShift: return L10n.tr("trigger.short.right_shift")
+        case .leftControl: return L10n.tr("trigger.short.left_control")
         }
     }
 }

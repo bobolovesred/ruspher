@@ -73,7 +73,7 @@ struct DictationStats {
             }
 
             let app = entry.appName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let appKey = app.isEmpty || app == "—" ? "Другое" : app
+            let appKey = app.isEmpty || app == "—" ? L10n.tr("common.other") : app
             var stat = appStats[appKey] ?? (0, 0)
             stat.count += 1
             stat.words += words
@@ -104,11 +104,11 @@ struct DictationStats {
         }
 
         let weekdayFormatter = DateFormatter()
-        weekdayFormatter.locale = Locale(identifier: "ru_RU")
+        weekdayFormatter.locale = L10n.locale
         weekdayFormatter.dateFormat = "EE"
 
         let fullDateFormatter = DateFormatter()
-        fullDateFormatter.locale = Locale(identifier: "ru_RU")
+        fullDateFormatter.locale = L10n.locale
         fullDateFormatter.dateFormat = "d MMM"
 
         var lastSevenDays: [DayBucket] = []
@@ -116,7 +116,7 @@ struct DictationStats {
             let day = calendar.date(byAdding: .day, value: offset, to: todayStart) ?? todayStart
             let rawLabel = weekdayFormatter.string(from: day)
             let label = rawLabel.prefix(1).uppercased() + rawLabel.dropFirst()
-            let fullLabel = offset == 0 ? "Сегодня" : fullDateFormatter.string(from: day)
+            let fullLabel = offset == 0 ? L10n.tr("common.today") : fullDateFormatter.string(from: day)
             lastSevenDays.append(DayBucket(
                 id: day,
                 label: label,
@@ -223,9 +223,9 @@ struct StatsDashboardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Статистика")
+                Text(L10n.tr("stats.title"))
                     .font(.system(size: 20, weight: .semibold))
-                Text("Твой ритм, скорость и сэкономленное время")
+                Text(L10n.tr("stats.subtitle"))
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
             }
@@ -277,7 +277,7 @@ struct StatsDashboardView: View {
                         Image(systemName: "sparkles")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(cyan)
-                        Text("СЭКОНОМЛЕНО ГОЛОСОМ")
+                        Text(L10n.tr("stats.hero.badge"))
                             .font(.system(size: 10.5, weight: .semibold))
                             .tracking(0.8)
                             .foregroundStyle(.white.opacity(0.65))
@@ -319,7 +319,7 @@ struct StatsDashboardView: View {
                         .monospacedDigit()
 
                     if stats.speedMultiplier >= 1.05 {
-                        Text(String(format: "в %.1f× быстрее печати", stats.speedMultiplier))
+                        Text(L10n.tr("stats.hero.faster", stats.speedMultiplier))
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(emerald)
                             .padding(.horizontal, 9)
@@ -337,21 +337,21 @@ struct StatsDashboardView: View {
 
                 HStack(spacing: 18) {
                     heroSubStat(
-                        label: "Слов всего",
+                        label: L10n.tr("stats.hero.total_words"),
                         value: formatNumber(stats.totalWords)
                     )
                     Rectangle()
                         .fill(.white.opacity(0.12))
                         .frame(width: 1, height: 22)
                     heroSubStat(
-                        label: "Наговорено",
+                        label: L10n.tr("stats.hero.spoken_time"),
                         value: formatDuration(stats.totalDurationSeconds)
                     )
                     Rectangle()
                         .fill(.white.opacity(0.12))
                         .frame(width: 1, height: 22)
                     heroSubStat(
-                        label: "Диктовок",
+                        label: L10n.tr("stats.hero.dictations"),
                         value: formatNumber(stats.totalCount)
                     )
                 }
@@ -393,28 +393,28 @@ struct StatsDashboardView: View {
             glassTile(
                 icon: "sun.max.fill",
                 tint: violet,
-                title: "Сегодня",
+                title: L10n.tr("stats.kpi.today"),
                 value: stats.todayWords > 0 ? "+\(formatNumber(stats.todayWords))" : "0",
-                unit: "слов",
-                footer: stats.todayCount > 0 ? "\(stats.todayCount) диктовок" : "Пока тихо"
+                unit: L10n.tr("stats.kpi.words_unit"),
+                footer: stats.todayCount > 0 ? L10n.pluralDictations(stats.todayCount) : L10n.tr("stats.kpi.quiet")
             )
 
             glassTile(
                 icon: "bolt.fill",
                 tint: amber,
-                title: "Скорость",
+                title: L10n.tr("stats.kpi.speed"),
                 value: "\(stats.averageWPM)",
-                unit: "сл/мин",
-                footer: "Печать ~40 сл/мин"
+                unit: L10n.tr("stats.kpi.wpm_unit"),
+                footer: L10n.tr("stats.kpi.typing_baseline")
             )
 
             glassTile(
                 icon: "waveform.path.ecg",
                 tint: cyan,
-                title: "Средняя фраза",
+                title: L10n.tr("stats.kpi.avg_phrase"),
                 value: "\(stats.averageWordsPerDictation)",
-                unit: "слов",
-                footer: "Рекорд: \(stats.longestDictationWords) сл"
+                unit: L10n.tr("stats.kpi.words_unit"),
+                footer: L10n.tr("stats.kpi.record", stats.longestDictationWords)
             )
         }
     }
@@ -496,21 +496,21 @@ struct StatsDashboardView: View {
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Активность за 7 дней")
+                    Text(L10n.tr("stats.week.title"))
                         .font(.system(size: 13.5, weight: .semibold))
                     if let hoveredDay {
-                        Text("\(hoveredDay.fullLabel): \(formatNumber(hoveredDay.words)) слов · \(hoveredDay.count) диктовок")
+                        Text(L10n.tr("stats.week.hovered", hoveredDay.fullLabel, formatNumber(hoveredDay.words), L10n.pluralDictations(hoveredDay.count)))
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(violet)
                     } else {
-                        Text("За неделю: \(formatNumber(weekTotal)) слов")
+                        Text(L10n.tr("stats.week.total", formatNumber(weekTotal)))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
                 if stats.bestDayWords > 0 {
-                    Text("Пик: \(formatNumber(stats.bestDayWords)) сл")
+                    Text(L10n.tr("stats.week.peak", formatNumber(stats.bestDayWords)))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
@@ -633,7 +633,7 @@ struct StatsDashboardView: View {
 
     private var topAppsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Где диктуешь чаще всего")
+            Text(L10n.tr("stats.apps.title"))
                 .font(.system(size: 13.5, weight: .semibold))
 
             VStack(spacing: 11) {
@@ -659,7 +659,7 @@ struct StatsDashboardView: View {
 
                             Spacer(minLength: 6)
 
-                            Text("\(formatNumber(app.words)) сл")
+                            Text(L10n.tr("stats.apps.words_short", formatNumber(app.words)))
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
@@ -707,28 +707,28 @@ struct StatsDashboardView: View {
 
     private var recordsCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Рекорды и факты")
+            Text(L10n.tr("stats.records.title"))
                 .font(.system(size: 13.5, weight: .semibold))
 
             VStack(spacing: 10) {
                 recordRow(
                     icon: "trophy.fill",
                     tint: amber,
-                    title: "Самая длинная фраза",
-                    value: "\(stats.longestDictationWords) сл · \(formatDuration(stats.longestDictationSeconds))"
+                    title: L10n.tr("stats.records.longest"),
+                    value: L10n.tr("stats.records.longest_value", stats.longestDictationWords, formatDuration(stats.longestDictationSeconds))
                 )
                 Divider().opacity(0.5)
                 recordRow(
                     icon: "star.fill",
                     tint: coral,
-                    title: "Рекорд за день",
-                    value: "\(formatNumber(stats.bestDayWords)) слов"
+                    title: L10n.tr("stats.records.best_day"),
+                    value: L10n.tr("stats.records.best_day_value", formatNumber(stats.bestDayWords))
                 )
                 Divider().opacity(0.5)
                 recordRow(
                     icon: "mic.fill",
                     tint: emerald,
-                    title: "Всего времени речи",
+                    title: L10n.tr("stats.records.total_time"),
                     value: formatDuration(stats.totalDurationSeconds)
                 )
             }
@@ -783,9 +783,9 @@ struct StatsDashboardView: View {
                 .foregroundStyle(
                     LinearGradient(colors: [violet, cyan], startPoint: .topLeading, endPoint: .bottomTrailing)
                 )
-            Text("Пока нет данных")
+            Text(L10n.tr("stats.empty.title"))
                 .font(.system(size: 14, weight: .semibold))
-            Text("Продиктуй пару фраз — здесь появятся твоя скорость, сэкономленное время и графики.")
+            Text(L10n.tr("stats.empty.subtitle"))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -820,33 +820,10 @@ struct StatsDashboardView: View {
     }
 
     private func formatDuration(_ seconds: Double) -> String {
-        let total = Int(seconds.rounded())
-        if total < 60 {
-            return "\(total) сек"
-        }
-        let minutes = total / 60
-        let secs = total % 60
-        if minutes < 60 {
-            return secs > 0 ? "\(minutes) мин \(secs) с" : "\(minutes) мин"
-        }
-        let hours = minutes / 60
-        let remMin = minutes % 60
-        return remMin > 0 ? "\(hours) ч \(remMin) м" : "\(hours) ч"
+        L10n.formatDuration(seconds)
     }
 
     private func pluralDays(_ count: Int) -> String {
-        let mod100 = count % 100
-        let mod10 = count % 10
-        let word: String
-        if mod100 >= 11 && mod100 <= 14 {
-            word = "дней"
-        } else if mod10 == 1 {
-            word = "день"
-        } else if mod10 >= 2 && mod10 <= 4 {
-            word = "дня"
-        } else {
-            word = "дней"
-        }
-        return "\(count) \(word)"
+        L10n.pluralDays(count)
     }
 }

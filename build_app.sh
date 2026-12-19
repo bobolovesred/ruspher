@@ -50,6 +50,15 @@ if [[ -d Resources/ThirdParty ]]; then
   ditto Resources/ThirdParty "${APP}/Contents/Resources/ThirdParty"
 fi
 
+for lproj in Resources/*.lproj; do
+  if [[ -d "${lproj}" ]]; then
+    name="$(basename "${lproj}")"
+    echo "==> bundling localization ${name}"
+    rm -rf "${APP}/Contents/Resources/${name}"
+    ditto "${lproj}" "${APP}/Contents/Resources/${name}"
+  fi
+done
+
 # transcribe.cpp ships as a dynamic framework; bundle it.
 FRAMEWORK_SRC=".build/artifacts/transcribe-cpp-swift/CTranscribe/TranscribeCpp.xcframework/macos-arm64_x86_64/CTranscribe.framework"
 if [[ -d "${FRAMEWORK_SRC}" ]]; then

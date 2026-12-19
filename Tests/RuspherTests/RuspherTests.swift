@@ -191,4 +191,55 @@ final class RuspherTests: XCTestCase {
             try ModelManager.verifyModelFile(at: badURL, fileName: "error.gguf", expectedSHA256: nil, minBytes: 5)
         )
     }
+
+    // MARK: - Localization Parity
+
+    func testLocalizableStringsHaveFullParityAndMatchingSpecifiers() throws {
+        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let enURL = root.appendingPathComponent("Resources/en.lproj/Localizable.strings")
+        let ruURL = root.appendingPathComponent("Resources/ru.lproj/Localizable.strings")
+
+        guard let enDict = NSDictionary(contentsOf: enURL) as? [String: String],
+              let ruDict = NSDictionary(contentsOf: ruURL) as? [String: String] else {
+            XCTFail("Failed to parse Localizable.strings")
+            return
+        }
+
+        let enKeys = Set(enDict.keys)
+        let ruKeys = Set(ruDict.keys)
+        XCTAssertEqual(enKeys.subtracting(ruKeys), [], "Missing keys in ru.lproj/Localizable.strings")
+        XCTAssertEqual(ruKeys.subtracting(enKeys), [], "Missing keys in en.lproj/Localizable.strings")
+
+        let specRegex = try NSRegularExpression(pattern: "%(?:\\d+\\$)?(?:@|d|f|\\.\\d+f|%)")
+        for key in enKeys.intersection(ruKeys) {
+            let enValue = enDict[key] ?? ""
+            let ruValue = ruDict[key] ?? ""
+            let enSpecs = specRegex.matches(in: enValue, range: NSRange(enValue.startIndex..., in: enValue))
+                .compactMap { Range($0.range, in: enValue).map { String(enValue[$0]) } }
+            let ruSpecs = specRegex.matches(in: ruValue, range: NSRange(ruValue.startIndex..., in: ruValue))
+                .compactMap { Range($0.range, in: ruValue).map { String(ruValue[$0]) } }
+            XCTAssertEqual(enSpecs, ruSpecs, "Format specifier mismatch for key '\(key)'")
+        }
+
+        let enInfo = NSDictionary(contentsOf: root.appendingPathComponent("Resources/en.lproj/InfoPlist.strings")) as? [String: String]
+        let ruInfo = NSDictionary(contentsOf: root.appendingPathComponent("Resources/ru.lproj/InfoPlist.strings")) as? [String: String]
+        XCTAssertNotNil(enInfo)
+        XCTAssertNotNil(ruInfo)
+        XCTAssertEqual(Set(enInfo?.keys ?? [:].keys), Set(ruInfo?.keys ?? [:].keys))
+    }
+
+    func testPluralizationHelpers() {
+        XCTAssertEqual(L10n.pluralDays(1, language: .en), "1 day")
+        XCTAssertEqual(L10n.pluralDays(3, language: .en), "3 days")
+        XCTAssertEqual(L10n.pluralDays(1, language: .ru), "1 день")
+        XCTAssertEqual(L10n.pluralDays(2, language: .ru), "2 дня")
+        XCTAssertEqual(L10n.pluralDays(5, language: .ru), "5 дней")
+        XCTAssertEqual(L10n.pluralDays(11, language: .ru), "11 дней")
+
+        XCTAssertEqual(L10n.pluralDictations(1, language: .en), "1 dictation")
+        XCTAssertEqual(L10n.pluralDictations(4, language: .en), "4 dictations")
+        XCTAssertEqual(L10n.pluralDictations(1, language: .ru), "1 диктовка")
+        XCTAssertEqual(L10n.pluralDictations(2, language: .ru), "2 диктовки")
+        XCTAssertEqual(L10n.pluralDictations(12, language: .ru), "12 диктовок")
+    }
 }

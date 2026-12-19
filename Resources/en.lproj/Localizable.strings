@@ -1,0 +1,310 @@
+/* Language */
+"lang.system" = "System default";
+"lang.label" = "Interface language";
+"lang.footer" = "Updates the menu bar and settings immediately.";
+
+/* Common */
+"common.cancel" = "Cancel";
+"common.copy" = "Copy";
+"common.delete" = "Delete";
+"common.download" = "Download";
+"common.loading" = "Loading…";
+"common.other" = "Other";
+"common.reload" = "Reload";
+"common.today" = "Today";
+
+/* Menu Bar */
+"menu.update_available" = "Update available…";
+"menu.update_available_version" = "Update available v%@…";
+"menu.dictate" = "Dictate";
+"menu.dictate_translate" = "Dictate with translation (%@)";
+"menu.paste_last" = "Paste last dictation";
+"menu.quick_history" = "Quick history…";
+"menu.settings" = "Settings…";
+"menu.history" = "History…";
+"menu.stats" = "Statistics…";
+"menu.copy_last" = "Copy last dictation";
+"menu.model_not_loaded" = "Model not loaded";
+"menu.model_ready_named" = "%@ · ready";
+"menu.model_download_suffix" = "%@ (download)";
+"menu.manage_models" = "Manage models…";
+"menu.quit" = "Quit";
+
+/* Overlay & Alerts */
+"overlay.mic_silent" = "Microphone is silent";
+"overlay.translating" = "Translating…";
+"overlay.copied" = "Copied";
+"overlay.inserted" = "Inserted";
+"overlay.clipboard_fallback" = "Text copied to clipboard";
+"overlay.history_empty" = "History is empty";
+"overlay.silence" = "No speech detected";
+"overlay.error" = "Error";
+"overlay.no_mic" = "No microphone";
+"overlay.mic_error" = "Microphone error";
+"overlay.no_model" = "No model";
+"overlay.need_access" = "Accessibility required";
+"overlay.access_granted" = "Access granted";
+"overlay.finish_dictation" = "Finish dictating first";
+"overlay.model_loading" = "Model is loading";
+"overlay.model_ready_named" = "%@ ready";
+"overlay.model_error" = "Model error";
+"overlay.translator_disabled" = "Translator is disabled";
+"overlay.limit_reached" = "Recording limit: %d min";
+"overlay.translation_error" = "Translation error";
+
+"alert.ax.title" = "Ruspher needs Accessibility access";
+"alert.ax.body" = "Without it, the global hotkey and text insertion into other apps won't work.\n\n1. Open System Settings → Privacy & Security → Accessibility\n2. Enable Ruspher (or add it with «+»)\n3. Quit and reopen Ruspher";
+"alert.ax.open_settings" = "Open Settings";
+"alert.ax.later" = "Later";
+
+/* Model Status & Errors */
+"model.status.not_loaded" = "Model not loaded";
+"model.status.not_downloaded" = "Model not downloaded";
+"model.status.loading" = "Loading %@…";
+"model.status.ready" = "Model ready";
+"model.status.load_error" = "Model load failed";
+"model.status.downloading" = "Downloading %@…";
+"model.status.download_cancelled" = "Download cancelled";
+"model.status.download_error" = "Download failed";
+"model.error.invalid_url" = "Invalid model URL";
+"model.error.http_status" = "Server returned HTTP %d";
+"model.error.file_too_small" = "Downloaded file is corrupted or too small";
+"model.error.invalid_format" = "File does not match %@ format";
+"model.error.checksum_mismatch" = "SHA-256 checksum mismatch — file may be corrupted or altered";
+"model.error.missing_url" = "This model has no download URL";
+"model.error.not_asr" = "File does not contain an ASR model";
+"model.error.not_loaded" = "Model is not loaded yet";
+"model.error.audio_read" = "Failed to read audio file";
+"model.import.title" = "Choose a model file (.gguf or .bin)";
+"model.import.prompt" = "Choose";
+"model.import.invalid_ext" = "Only .gguf and .bin files are supported";
+"model.subtitle.gigaam" = "Russian · Sber · punctuation & casing";
+"model.subtitle.parakeet" = "RU + EN + 25 languages · NVIDIA · fast";
+"model.subtitle.whisper_turbo" = "99 languages · OpenAI · high accuracy";
+"model.subtitle.whisper_small" = "99 languages · OpenAI · compact";
+"model.subtitle.qwen" = "Multilingual · Alibaba · Q8_0";
+"model.subtitle.custom_url" = "Custom URL";
+"model.subtitle.local_file" = "Local file";
+"model.size.local" = "Local";
+"model.size.mb" = "%.0f MB";
+"model.size.mb_label" = "%@ MB";
+
+/* Trigger Keys */
+"trigger.right_option" = "Right ⌥ (Option)";
+"trigger.left_option" = "Left ⌥ (Option)";
+"trigger.right_command" = "Right ⌘ (Command)";
+"trigger.fn" = "Fn (🌐)";
+"trigger.right_shift" = "Right ⇧ (Shift)";
+"trigger.left_control" = "Left ⌃ (Control)";
+"trigger.short.right_option" = "Right ⌥";
+"trigger.short.left_option" = "Left ⌥";
+"trigger.short.right_command" = "Right ⌘";
+"trigger.short.fn" = "Fn";
+"trigger.short.right_shift" = "Right ⇧";
+"trigger.short.left_control" = "Left ⌃";
+
+/* Settings Sidebar */
+"settings.section.general" = "General";
+"settings.section.stats" = "Statistics";
+"settings.section.models" = "Models";
+"settings.section.translator" = "Translator";
+"settings.section.dictionary" = "Dictionary";
+"settings.section.history" = "History";
+"settings.section.about" = "About";
+"settings.status.downloading" = "Downloading %d%%";
+"settings.status.model_not_ready" = "Model not ready";
+"settings.status.need_access" = "Access required";
+"settings.status.ready" = "Ready to dictate";
+
+/* Settings General */
+"general.title" = "General";
+"general.subtitle" = "Recognition, hotkeys, and system behavior";
+"general.active_model" = "Active model";
+"general.change_model" = "Change…";
+"general.downloading_progress" = "Downloading model… %d%%";
+"general.mic.title" = "Microphone";
+"general.mic.footer" = "Selecting the built-in mic prevents AirPods from switching into headset mode while dictating.";
+"general.mic.device" = "Input device";
+"general.mic.system_default" = "System default";
+"general.mic.device_default" = "%@ (default)";
+"general.mic.disconnected" = "Disconnected (using system default)";
+"general.mic.refresh" = "Refresh microphones";
+"general.hotkeys.title" = "Shortcuts";
+"general.hotkeys.trigger" = "Dictation key";
+"general.hotkeys.hold" = "Hold to speak";
+"general.hotkeys.translate" = "Dictate with translation (%@)";
+"general.hotkeys.hands_free" = "Hands-free dictation";
+"general.hotkeys.toggle" = "Start or stop recording";
+"general.hotkeys.toggle_translate" = "Start or stop translation";
+"general.hotkeys.paste_last" = "Paste last dictation again";
+"general.hotkeys.quick_history" = "Quick history (insert / copy)";
+"general.hotkeys.cancel" = "Cancel current dictation";
+"general.behavior.title" = "Behavior";
+"general.behavior.footer" = "Maximum duration per dictation is %d minutes.";
+"general.behavior.launch_at_login" = "Launch at login";
+"general.behavior.launch_error" = "Failed to update launch at login. Try moving Ruspher to /Applications.";
+"general.behavior.sounds" = "Start and stop sounds";
+"general.behavior.auto_space" = "Auto-spacing between phrases";
+"general.behavior.smart_case" = "Smart casing mid-sentence";
+"general.behavior.voice_commands" = "Voice commands (новая строка, новый абзац)";
+"general.behavior.duck_audio" = "Duck system audio while recording";
+"general.permissions.title" = "Permissions";
+"general.permissions.footer" = "Required for the global hotkey and text insertion. Microphone access is requested automatically.";
+"general.permissions.granted" = "Accessibility access granted";
+"general.permissions.missing" = "Accessibility access not granted";
+"general.permissions.check" = "Check";
+"general.permissions.open" = "Open Settings";
+
+/* Settings Models */
+"models.title" = "Models";
+"models.subtitle" = "Hot-swap without restarting. All models run locally on Metal.";
+"models.available" = "Available models";
+"models.badge.active" = "Active";
+"models.badge.custom" = "Custom";
+"models.cancel_download" = "Cancel download";
+"models.select" = "Select";
+"models.delete_help" = "Delete model from disk";
+"models.custom.title" = "Add custom model";
+"models.custom.footer" = "Supports direct GGUF links for transcribe.cpp (e.g. from Hugging Face) or local .gguf / .bin files.";
+"models.custom.name_placeholder" = "Name (optional)";
+"models.custom.import_local" = "Import local file (.gguf / .bin)…";
+"models.custom.open_folder" = "Open models folder";
+
+/* Settings Dictionary */
+"dict.title" = "Dictionary";
+"dict.subtitle" = "Automatic term corrections after transcription";
+"dict.rules.title" = "Replacement rules";
+"dict.rules.footer" = "Example: «гитхаб» → GitHub, «гигаем» → GigaAM. Applied right before inserting text. Supports \\n and \\t.";
+"dict.from_placeholder" = "spoken";
+"dict.to_placeholder" = "written";
+"dict.delete_rule" = "Delete rule";
+"dict.add_rule" = "Add rule";
+
+/* Settings History */
+"history.title" = "History";
+"history.subtitle" = "%@ saved locally";
+"history.clear_all" = "Clear all";
+"history.search" = "Search history";
+"history.empty" = "Nothing here yet. Dictate your first phrase.";
+"history.no_results" = "No matches found";
+"history.duration_sec" = "%.1f s";
+
+/* Quick History HUD */
+"quick.title" = "Quick history";
+"quick.hints" = "⏎ insert · ⌘C copy · Esc";
+"quick.empty_title" = "History is empty";
+"quick.empty_subtitle" = "Dictate something and your phrases will show up here.";
+
+/* Settings Translator */
+"translator.title" = "Translator";
+"translator.subtitle" = "Speak in one language and paste the translation right at your cursor";
+"translator.mode.title" = "Translation mode";
+"translator.mode.footer" = "Hold %@ (in any order) or press ⌃⌥T. The orb glows gold and shows the active language pair.";
+"translator.enable" = "Enable translator mode";
+"translator.pair" = "Language pair";
+"translator.swap" = "Swap languages";
+"translator.engine" = "Translation engine";
+"translator.backend.apple" = "Apple Translation (offline)";
+"translator.backend.ollama" = "Ollama / OpenAI-compatible";
+"translator.apple.checking" = "Checking language pack…";
+"translator.apple.installed" = "Language pack %@ is installed (works offline)";
+"translator.apple.needs_download" = "Language pack %@ is not downloaded yet";
+"translator.apple.unsupported" = "Pair %@ is not supported by Apple Translation";
+"translator.apple.unavailable_os" = "Background Apple Translation requires macOS 26+";
+"translator.apple.footer" = "If the system download prompt doesn't appear, install the pack manually: System Settings → General → Language & Region → Translation Languages.";
+"translator.apple.open_settings" = "Language Settings";
+"translator.apple.recheck" = "Check again";
+"translator.apple.download_pack" = "Download pack";
+"translator.apple.requesting" = "Requesting download for %@…";
+"translator.apple.pack_ready" = "Pack %@ is ready.";
+"translator.apple.pack_failed" = "Download failed: %@";
+"translator.ollama.footer" = "Works with TranslateGemma, Gemma 4, Tencent Hy-MT2 (via Ollama, LM Studio, or llama-server). Audio never leaves your Mac — only text is translated.";
+"translator.ollama.model" = "Model";
+"translator.ollama.presets" = "Presets:";
+"translator.ollama.api_key_placeholder" = "Optional (leave empty for local servers)";
+"translator.test.title" = "Test translation";
+"translator.test.placeholder" = "Enter a test phrase…";
+"translator.test.default_input" = "Привет, можешь посмотреть этот пул-реквест и сказать, всё ли ок?";
+"translator.test.button" = "Translate";
+"translator.test.ms" = "%@ · %d ms";
+"translator.error.same_language" = "Source and target languages are the same";
+"translator.error.unavailable_os" = "Apple Translation requires macOS 26+ for background translation. Use Ollama / local server instead.";
+"translator.error.pack_not_installed" = "Language pack %@ is not downloaded. Open Settings → Translator.";
+"translator.error.unsupported_pair" = "Language pair %@ is not supported by Apple Translation";
+"translator.error.invalid_endpoint" = "Invalid translation server URL";
+"translator.error.http_status" = "Server returned HTTP %d";
+"translator.error.empty" = "Translator returned an empty response";
+"translator.error.missing_model" = "Specify a translation model name";
+
+/* Settings About */
+"about.title" = "About";
+"about.subtitle" = "Local voice dictation without cloud or subscriptions";
+"about.description" = "Speech recognition runs entirely on Apple Silicon via Metal. Audio never leaves this Mac.";
+"about.components" = "Components";
+"about.inference" = "Inference";
+"about.overlay" = "Overlay";
+"about.license" = "License";
+"about.update.title" = "Update available v%@";
+"about.update.subtitle" = "A new version has been published on GitHub Releases.";
+"about.update.open_releases" = "Open Releases";
+"about.update.checking" = "Checking for updates…";
+"about.update.found" = "New version v%@ is available.";
+"about.update.up_to_date" = "You're up to date (v%@).";
+"about.update.private" = "Repository is private — GitHub API is unavailable without a token.";
+"about.update.failed" = "Failed to check: %@";
+"about.update.invalid_response" = "Invalid server response";
+"about.update.check_button" = "Check for Updates";
+"about.show_log" = "Show Log in Finder";
+
+/* Onboarding */
+"onboarding.window_title" = "Welcome to Ruspher";
+"onboarding.subtitle" = "Local dictation powered by %@. Your voice never leaves your Mac.";
+"onboarding.later" = "Set up later";
+"onboarding.start" = "Start dictating";
+"onboarding.step1.title" = "Hold to speak";
+"onboarding.step1.subtitle" = "Hold %@ in any app and release — text is inserted right into the field.";
+"onboarding.step2.title" = "Accessibility access";
+"onboarding.step2.granted" = "Granted. Global hotkey and text insertion are ready.";
+"onboarding.step2.missing" = "Required by macOS to listen for the hotkey and insert text into other apps.";
+"onboarding.step2.allow" = "Allow";
+"onboarding.step3.title" = "%@ model";
+"onboarding.step3.ready" = "Loaded and ready. Works completely offline.";
+"onboarding.step3.missing" = "%@, downloaded once to Application Support.";
+
+/* Stats */
+"stats.title" = "Statistics";
+"stats.subtitle" = "Your pace, speed, and time saved";
+"stats.hero.badge" = "SAVED BY VOICE";
+"stats.hero.faster" = "%.1f× faster than typing";
+"stats.hero.total_words" = "Total words";
+"stats.hero.spoken_time" = "Time spoken";
+"stats.hero.dictations" = "Dictations";
+"stats.kpi.today" = "Today";
+"stats.kpi.words_unit" = "words";
+"stats.kpi.quiet" = "Quiet so far";
+"stats.kpi.speed" = "Speed";
+"stats.kpi.wpm_unit" = "wpm";
+"stats.kpi.typing_baseline" = "Typing ~40 wpm";
+"stats.kpi.avg_phrase" = "Avg phrase";
+"stats.kpi.record" = "Best: %d w";
+"stats.week.title" = "Last 7 days";
+"stats.week.hovered" = "%@: %@ words · %@";
+"stats.week.total" = "This week: %@ words";
+"stats.week.peak" = "Peak: %@ w";
+"stats.apps.title" = "Top apps";
+"stats.apps.words_short" = "%@ w";
+"stats.records.title" = "Records & facts";
+"stats.records.longest" = "Longest phrase";
+"stats.records.longest_value" = "%d w · %@";
+"stats.records.best_day" = "Best day";
+"stats.records.best_day_value" = "%@ words";
+"stats.records.total_time" = "Total speaking time";
+"stats.empty.title" = "No data yet";
+"stats.empty.subtitle" = "Dictate a few phrases to see your speed, time saved, and charts.";
+
+/* Formatting */
+"fmt.seconds" = "%d sec";
+"fmt.minutes" = "%d min";
+"fmt.minutes_seconds" = "%d min %d s";
+"fmt.hours" = "%d h";
+"fmt.hours_minutes" = "%d h %d m";

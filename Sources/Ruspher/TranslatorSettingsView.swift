@@ -24,20 +24,20 @@ struct TranslatorSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Переводчик")
+                Text(L10n.tr("translator.title"))
                     .font(.system(size: 22, weight: .bold))
-                Text("Говорите на одном языке — у курсора сразу появится перевод")
+                Text(L10n.tr("translator.subtitle"))
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
             }
 
             SettingsSectionGroup(
-                title: "Режим перевода",
-                footer: "Зажмите \(translateComboLabel) (в любом порядке) или используйте ⌃⌥T. Сфера подсветится золотым и покажет языковую пару."
+                title: L10n.tr("translator.mode.title"),
+                footer: L10n.tr("translator.mode.footer", translateComboLabel)
             ) {
                 VStack(spacing: 0) {
                     HStack {
-                        Text("Включить режим переводчика")
+                        Text(L10n.tr("translator.enable"))
                             .font(.system(size: 13))
                         Spacer()
                         Toggle("", isOn: $state.translatorEnabled)
@@ -51,7 +51,7 @@ struct TranslatorSettingsView: View {
                     Divider().padding(.leading, 14)
 
                     HStack(spacing: 10) {
-                        Text("Языковая пара")
+                        Text(L10n.tr("translator.pair"))
                             .font(.system(size: 13))
                         Spacer()
                         Picker("", selection: $state.translatorSourceLang) {
@@ -71,7 +71,7 @@ struct TranslatorSettingsView: View {
                                 .font(.system(size: 11.5, weight: .medium))
                         }
                         .buttonStyle(.borderless)
-                        .help("Поменять языки местами")
+                        .help(L10n.tr("translator.swap"))
 
                         Picker("", selection: $state.translatorTargetLang) {
                             ForEach(TranslationLanguage.allCases) { lang in
@@ -87,7 +87,7 @@ struct TranslatorSettingsView: View {
                     Divider().padding(.leading, 14)
 
                     HStack {
-                        Text("Движок перевода")
+                        Text(L10n.tr("translator.engine"))
                             .font(.system(size: 13))
                         Spacer()
                         Picker("", selection: $state.translatorBackend) {
@@ -127,22 +127,22 @@ struct TranslatorSettingsView: View {
         }()
 
         let statusText: String = {
-            if isCheckingPack { return "Проверяю языковой пакет…" }
+            if isCheckingPack { return L10n.tr("translator.apple.checking") }
             switch packStatus {
             case .installed:
-                return "Языковой пакет \(state.translatorSettings.pairLabel) установлен (работает офлайн)"
+                return L10n.tr("translator.apple.installed", state.translatorSettings.pairLabel)
             case .needsDownload:
-                return "Пакет \(state.translatorSettings.pairLabel) ещё не скачан"
+                return L10n.tr("translator.apple.needs_download", state.translatorSettings.pairLabel)
             case .unsupported:
-                return "Пара \(state.translatorSettings.pairLabel) не поддерживается Apple Translation"
+                return L10n.tr("translator.apple.unsupported", state.translatorSettings.pairLabel)
             case .unavailableOS:
-                return "Для фонового Apple Translation требуется macOS 26+"
+                return L10n.tr("translator.apple.unavailable_os")
             }
         }()
 
         return SettingsSectionGroup(
             title: "Apple Translation",
-            footer: "Если системное окно загрузки не появилось, скачайте пакет вручную: System Settings → General → Language & Region → Translation Languages."
+            footer: L10n.tr("translator.apple.footer")
         ) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
@@ -168,7 +168,7 @@ struct TranslatorSettingsView: View {
                             )
                         }
                         #endif
-                        Button("Настройки языка") {
+                        Button(L10n.tr("translator.apple.open_settings")) {
                             openTranslationLanguageSettings()
                         }
                         .controlSize(.small)
@@ -180,7 +180,7 @@ struct TranslatorSettingsView: View {
                                 .font(.system(size: 11.5))
                         }
                         .buttonStyle(.borderless)
-                        .help("Проверить снова")
+                        .help(L10n.tr("translator.apple.recheck"))
                     }
                 }
 
@@ -210,7 +210,7 @@ struct TranslatorSettingsView: View {
     private var ollamaSection: some View {
         SettingsSectionGroup(
             title: "Ollama / OpenAI-compatible",
-            footer: "Подходит для TranslateGemma, Gemma 4, Tencent Hy-MT2 (через Ollama, LM Studio или llama-server). Аудио никуда не отправляется — переводится только текст."
+            footer: L10n.tr("translator.ollama.footer")
         ) {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
@@ -228,7 +228,7 @@ struct TranslatorSettingsView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
-                        Text("Модель")
+                        Text(L10n.tr("translator.ollama.model"))
                             .font(.system(size: 13))
                             .frame(width: 72, alignment: .leading)
                         TextField(TranslatorSettings.defaultModel, text: $state.translatorModel)
@@ -237,7 +237,7 @@ struct TranslatorSettingsView: View {
                     }
 
                     HStack(spacing: 6) {
-                        Text("Пресеты:")
+                        Text(L10n.tr("translator.ollama.presets"))
                             .font(.system(size: 11))
                             .foregroundStyle(.tertiary)
                         ForEach(TranslatorSettings.modelPresets, id: \.self) { preset in
@@ -259,7 +259,7 @@ struct TranslatorSettingsView: View {
                     Text("API key")
                         .font(.system(size: 13))
                         .frame(width: 72, alignment: .leading)
-                    SecureField("Необязательно (для локального сервера оставьте пустым)", text: $state.translatorAPIKey)
+                    SecureField(L10n.tr("translator.ollama.api_key_placeholder"), text: $state.translatorAPIKey)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12))
                 }
@@ -270,10 +270,10 @@ struct TranslatorSettingsView: View {
     }
 
     private var testSection: some View {
-        SettingsSectionGroup(title: "Проверка перевода") {
+        SettingsSectionGroup(title: L10n.tr("translator.test.title")) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    TextField("Введите тестовую фразу…", text: $testInput)
+                    TextField(L10n.tr("translator.test.placeholder"), text: $testInput)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12.5))
                     Button {
@@ -282,7 +282,7 @@ struct TranslatorSettingsView: View {
                         if isTesting {
                             ProgressView().controlSize(.mini)
                         } else {
-                            Text("Перевести")
+                            Text(L10n.tr("translator.test.button"))
                         }
                     }
                     .buttonStyle(.borderedProminent)
@@ -301,7 +301,7 @@ struct TranslatorSettingsView: View {
                             .font(.system(size: 13, weight: .medium))
                             .textSelection(.enabled)
                         if let ms = testDurationMs {
-                            Text("\(state.translatorSettings.pairLabel) · \(ms) мс")
+                            Text(L10n.tr("translator.test.ms", state.translatorSettings.pairLabel, ms))
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
@@ -371,7 +371,7 @@ private struct ApplePackDownloadButton: View {
     var body: some View {
         Button {
             isPreparing = true
-            onStatusMessage("Запрашиваю загрузку пакета \(source.code) → \(target.code)…")
+            onStatusMessage(L10n.tr("translator.apple.requesting", "\(source.code) → \(target.code)"))
             Log.write("translation pack download requested \(source.rawValue)->\(target.rawValue)")
             if configuration == nil {
                 configuration = TranslationSession.Configuration(
@@ -385,7 +385,7 @@ private struct ApplePackDownloadButton: View {
             if isPreparing {
                 ProgressView().controlSize(.mini)
             } else {
-                Text("Скачать пакет")
+                Text(L10n.tr("translator.apple.download_pack"))
             }
         }
         .buttonStyle(.borderedProminent)
@@ -398,14 +398,14 @@ private struct ApplePackDownloadButton: View {
                 Log.write("translation pack prepared \(source.rawValue)->\(target.rawValue)")
                 await MainActor.run {
                     isPreparing = false
-                    onStatusMessage("Пакет \(source.code) → \(target.code) готов.")
+                    onStatusMessage(L10n.tr("translator.apple.pack_ready", "\(source.code) → \(target.code)"))
                     onCompleted()
                 }
             } catch {
                 Log.write("translation pack prepare failed: \(error.localizedDescription)")
                 await MainActor.run {
                     isPreparing = false
-                    onStatusMessage("Не удалось скачать: \(error.localizedDescription)")
+                    onStatusMessage(L10n.tr("translator.apple.pack_failed", error.localizedDescription))
                     onCompleted()
                 }
             }

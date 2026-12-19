@@ -34,7 +34,7 @@ final class ModelCoordinator {
         let active = ModelManager.shared.activeModel
         guard ModelManager.shared.isPresent(active) else {
             state.modelReady = false
-            state.statusText = "Модель не скачана"
+            state.setStatus(key: "model.status.not_downloaded")
             onMenuRefresh()
             return
         }
@@ -43,11 +43,11 @@ final class ModelCoordinator {
 
     func selectAndLoadModel(_ preset: ModelPreset, notify: Bool) {
         guard canSwitchModel() else {
-            overlay.message("Закончите диктовку", autoHide: 1.8)
+            overlay.message(L10n.tr("overlay.finish_dictation"), autoHide: 1.8)
             return
         }
         guard !isLoadingModel else {
-            overlay.message("Модель загружается", autoHide: 1.8)
+            overlay.message(L10n.tr("overlay.model_loading"), autoHide: 1.8)
             return
         }
         ModelManager.shared.activeModelID = preset.id
@@ -55,7 +55,7 @@ final class ModelCoordinator {
 
         guard ModelManager.shared.isPresent(preset) else {
             state.modelReady = false
-            state.statusText = "Модель не скачана"
+            state.setStatus(key: "model.status.not_downloaded")
             onMenuRefresh()
             return
         }
@@ -67,7 +67,7 @@ final class ModelCoordinator {
         isLoadingModel = true
         state.modelLoading = true
         state.lastError = nil
-        state.statusText = "Загружаю \(preset.name)…"
+        state.setStatus(key: "model.status.loading", arg: preset.name)
         state.modelReady = false
         onMenuRefresh()
 
@@ -81,11 +81,11 @@ final class ModelCoordinator {
                 Log.write("model load success name=\(preset.name) arch=\(arch)")
                 self.state.modelReady = true
                 self.state.loadedArch = arch
-                self.state.statusText = "Модель готова"
+                self.state.setStatus(key: "model.status.ready")
                 self.overlay.model.accentHex = preset.accentHex
                 self.onMenuRefresh()
                 if notify {
-                    self.overlay.message("\(preset.name) готова", autoHide: 1.6)
+                    self.overlay.message(L10n.tr("overlay.model_ready_named", preset.name), autoHide: 1.6)
                 } else {
                     self.onFirstRunReady()
                 }
@@ -93,10 +93,10 @@ final class ModelCoordinator {
                 Log.write("model load failed name=\(preset.name) error=\(error)")
                 self.state.modelReady = false
                 self.state.loadedArch = nil
-                self.state.statusText = "Ошибка загрузки модели"
+                self.state.setStatus(key: "model.status.load_error")
                 self.state.lastError = "\(preset.name): \(error.localizedDescription)"
                 self.onMenuRefresh()
-                self.overlay.message("Ошибка модели", autoHide: 2.5)
+                self.overlay.message(L10n.tr("overlay.model_error"), autoHide: 2.5)
             }
         }
     }
@@ -109,7 +109,7 @@ final class ModelCoordinator {
         state.downloadProgress = 0
         state.lastError = nil
         if target.id == state.activeModelID {
-            state.statusText = "Скачиваю \(target.name)…"
+            state.setStatus(key: "model.status.downloading", arg: target.name)
         }
         onMenuRefresh()
 
@@ -129,10 +129,10 @@ final class ModelCoordinator {
                 self.selectAndLoadModel(finished, notify: true)
             case .failure(let error):
                 if (error as NSError).code == NSURLErrorCancelled {
-                    self.state.statusText = self.state.modelReady ? "Модель готова" : "Загрузка отменена"
+                    self.state.setStatus(key: self.state.modelReady ? "model.status.ready" : "model.status.download_cancelled")
                 } else {
                     if finished.id == self.state.activeModelID {
-                        self.state.statusText = "Ошибка скачивания"
+                        self.state.setStatus(key: "model.status.download_error")
                     }
                     self.state.lastError = error.localizedDescription
                 }
@@ -148,7 +148,7 @@ final class ModelCoordinator {
         state.modelDownloading = false
         state.downloadingModelID = nil
         state.downloadProgress = 0
-        state.statusText = state.modelReady ? "Модель готова" : "Загрузка отменена"
+        state.setStatus(key: state.modelReady ? "model.status.ready" : "model.status.download_cancelled")
         onMenuRefresh()
     }
 
@@ -184,17 +184,17 @@ final class ModelCoordinator {
 
     func importLocalModel() {
         let panel = NSOpenPanel()
-        panel.title = "Выберите файл модели (.gguf или .bin)"
+        panel.title = L10n.tr("model.import.title")
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.prompt = "Выбрать"
+        panel.prompt = L10n.tr("model.import.prompt")
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         let ext = url.pathExtension.lowercased()
         guard ext == "gguf" || ext == "bin" else {
-            state.lastError = "Поддерживаются файлы .gguf и .bin"
+            state.lastError = L10n.tr("model.import.invalid_ext")
             return
         }
 

@@ -45,7 +45,7 @@ final class TranscriptionEngine {
             throw NSError(
                 domain: "Ruspher",
                 code: 3,
-                userInfo: [NSLocalizedDescriptionKey: "Файл не содержит модель распознавания речи (ASR)"]
+                userInfo: [NSLocalizedDescriptionKey: L10n.tr("model.error.not_asr")]
             )
         }
 
@@ -114,7 +114,7 @@ final class TranscriptionEngine {
             throw NSError(
                 domain: "Ruspher",
                 code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "Модель ещё не загружена"]
+                userInfo: [NSLocalizedDescriptionKey: L10n.tr("model.error.not_loaded")]
             )
         }
         let transcript = try session.run(pcm, options: RunOptions(timestamps: .none))
