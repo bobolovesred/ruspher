@@ -23,9 +23,10 @@ swift test
 Версия берётся из `Resources/Info.plist`.
 
 1. Обновите `CFBundleShortVersionString` и `CFBundleVersion`.
-2. При необходимости отредактируйте `docs/RELEASE_NOTES.md` (плейсхолдеры `{{VERSION}}`, `{{DMG}}`, `{{SHA256}}`, `{{CHANGELOG}}`).
+2. Подготовьте двуязычные release notes (RU + EN) по шаблону `docs/RELEASE_NOTES.md` с нормальным описанием изменений вместо сырых commit-сообщений (можно передать свой файл через `--notes-file`). Плейсхолдеры: `{{VERSION}}`, `{{DMG}}`, `{{SHA256}}`, `{{CHANGELOG}}`.
 3. Закоммитьте и запушьте изменения.
 4. Запустите `./scripts/release.sh`.
+5. Если `./scripts/release.sh` подставил сырые `git log`-строки через `{{CHANGELOG}}`, обновите описание релиза через `gh release edit v<version> --notes-file ...` в формате прошлых релизов (RU + EN).
 
 Скрипт собирает `.app`/`.dmg`, считает SHA-256, ставит тег `v<version>`, пушит его и создаёт GitHub Release с DMG и checksum. `--dry-run` собирает всё, но ничего не публикует.
 

@@ -1,19 +1,24 @@
 # Ruspher {{VERSION}}
 
-Локальная диктовка для macOS на GigaAM-v4 и других ASR-моделях. Офлайн, без облака.
+Локальная офлайн-диктовка для macOS / Local offline voice dictation for macOS.
 
-## Что в релизе
+## Что в релизе (RU)
 
 {{CHANGELOG}}
 
-## Установка
+## What's New (EN)
 
-1. Скачайте `{{DMG}}` и откройте его.
-2. Перетащите Ruspher в Applications.
-3. Первый запуск: правый клик по приложению → **Open** (сборка не нотаризована Apple).
-4. Разрешите микрофон и Accessibility.
-5. Зажмите правый `⌥` и говорите.
+<!-- Replace with curated English bullet points matching the RU section above (do not publish raw commit messages). -->
+{{CHANGELOG}}
 
-Требования: macOS 14+, Apple Silicon. Модель GigaAM-v4 (243 МБ) скачается при первом запуске. Другие модели и свои GGUF/BIN — в Настройки → Модели.
+## Установка / Installation
+
+1. Скачайте `{{DMG}}` и откройте его / Download and open `{{DMG}}`.
+2. Перетащите **Ruspher** в **Applications** / Drag **Ruspher** to **Applications**.
+3. Первый запуск: правый клик по приложению → **Open** (сборка не нотаризована Apple) / On first launch, right-click → **Open** (not Apple-notarized).
+4. Разрешите микрофон и Accessibility / Grant Microphone and Accessibility permissions.
+5. Зажмите правый `⌥` и говорите / Hold Right `⌥` and speak.
+
+Требования / Requirements: macOS 14+, Apple Silicon.
 
 SHA-256: `{{SHA256}}`
