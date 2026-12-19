@@ -27,51 +27,104 @@ final class AppState: ObservableObject {
         static let translatorAPIKey = "translatorAPIKey"
     }
 
+    private let defaults: UserDefaults
+    private let secretStore: SecretStoring
+    private var isInitialized = false
+
     @Published var replacements: [Replacement] = [] {
-        didSet { persistReplacements() }
+        didSet {
+            guard isInitialized else { return }
+            persistReplacements()
+        }
     }
     @Published var playSound: Bool = true {
-        didSet { UserDefaults.standard.set(playSound, forKey: Keys.playSound) }
+        didSet {
+            guard isInitialized else { return }
+            defaults.set(playSound, forKey: Keys.playSound)
+        }
     }
     @Published var autoSpace: Bool = true {
-        didSet { UserDefaults.standard.set(autoSpace, forKey: Keys.autoSpace) }
+        didSet {
+            guard isInitialized else { return }
+            defaults.set(autoSpace, forKey: Keys.autoSpace)
+        }
     }
     @Published var smartCase: Bool = true {
-        didSet { UserDefaults.standard.set(smartCase, forKey: Keys.smartCase) }
+        didSet {
+            guard isInitialized else { return }
+            defaults.set(smartCase, forKey: Keys.smartCase)
+        }
     }
     @Published var voiceCommands: Bool = true {
-        didSet { UserDefaults.standard.set(voiceCommands, forKey: Keys.voiceCommands) }
+        didSet {
+            guard isInitialized else { return }
+            defaults.set(voiceCommands, forKey: Keys.voiceCommands)
+        }
     }
     @Published var duckAudio: Bool = true {
-        didSet { UserDefaults.standard.set(duckAudio, forKey: Keys.duckAudio) }
+        didSet {
+            guard isInitialized else { return }
+            defaults.set(duckAudio, forKey: Keys.duckAudio)
+        }
     }
     @Published var triggerKey: TriggerKey = .rightOption {
-        didSet { UserDefaults.standard.set(triggerKey.rawValue, forKey: Keys.triggerKey) }
+        didSet {
+            guard isInitialized else { return }
+            defaults.set(triggerKey.rawValue, forKey: Keys.triggerKey)
+        }
     }
     /// Empty string means system default input device.
     @Published var inputDeviceUID: String = "" {
-        didSet { UserDefaults.standard.set(inputDeviceUID, forKey: Keys.inputDeviceUID) }
+        didSet {
+            guard isInitialized else { return }
+            defaults.set(inputDeviceUID, forKey: Keys.inputDeviceUID)
+        }
     }
     @Published var translatorEnabled: Bool = true {
-        didSet { UserDefaults.standard.set(translatorEnabled, forKey: Keys.translatorEnabled) }
+        didSet {
+            guard isInitialized else { return }
+            defaults.set(translatorEnabled, forKey: Keys.translatorEnabled)
+        }
     }
     @Published var translatorBackend: TranslationBackend = .apple {
-        didSet { UserDefaults.standard.set(translatorBackend.rawValue, forKey: Keys.translatorBackend) }
+        didSet {
+            guard isInitialized else { return }
+            defaults.set(translatorBackend.rawValue, forKey: Keys.translatorBackend)
+        }
     }
     @Published var translatorSourceLang: TranslationLanguage = .ru {
-        didSet { UserDefaults.standard.set(translatorSourceLang.rawValue, forKey: Keys.translatorSourceLang) }
+        didSet {
+            guard isInitialized else { return }
+            defaults.set(translatorSourceLang.rawValue, forKey: Keys.translatorSourceLang)
+        }
     }
     @Published var translatorTargetLang: TranslationLanguage = .en {
-        didSet { UserDefaults.standard.set(translatorTargetLang.rawValue, forKey: Keys.translatorTargetLang) }
+        didSet {
+            guard isInitialized else { return }
+            defaults.set(translatorTargetLang.rawValue, forKey: Keys.translatorTargetLang)
+        }
     }
     @Published var translatorEndpoint: String = TranslatorSettings.defaultEndpoint {
-        didSet { UserDefaults.standard.set(translatorEndpoint, forKey: Keys.translatorEndpoint) }
+        didSet {
+            guard isInitialized else { return }
+            defaults.set(translatorEndpoint, forKey: Keys.translatorEndpoint)
+        }
     }
     @Published var translatorModel: String = TranslatorSettings.defaultModel {
-        didSet { UserDefaults.standard.set(translatorModel, forKey: Keys.translatorModel) }
+        didSet {
+            guard isInitialized else { return }
+            defaults.set(translatorModel, forKey: Keys.translatorModel)
+        }
     }
     @Published var translatorAPIKey: String = "" {
-        didSet { UserDefaults.standard.set(translatorAPIKey, forKey: Keys.translatorAPIKey) }
+        didSet {
+            guard isInitialized, translatorAPIKey != oldValue else { return }
+            if secretStore.set(translatorAPIKey, account: Keys.translatorAPIKey) {
+                defaults.removeObject(forKey: Keys.translatorAPIKey)
+            } else {
+                defaults.set(translatorAPIKey, forKey: Keys.translatorAPIKey)
+            }
+        }
     }
     @Published var availableInputDevices: [AudioInputDevice] = []
 
@@ -122,35 +175,58 @@ final class AppState: ObservableObject {
         availableInputDevices = AudioInputDevice.listInputDevices()
     }
 
-    init() {
-        playSound = (UserDefaults.standard.object(forKey: Keys.playSound) as? Bool) ?? true
-        autoSpace = (UserDefaults.standard.object(forKey: Keys.autoSpace) as? Bool) ?? true
-        smartCase = (UserDefaults.standard.object(forKey: Keys.smartCase) as? Bool) ?? true
-        voiceCommands = (UserDefaults.standard.object(forKey: Keys.voiceCommands) as? Bool) ?? true
-        duckAudio = (UserDefaults.standard.object(forKey: Keys.duckAudio) as? Bool) ?? true
-        if let rawKey = UserDefaults.standard.string(forKey: Keys.triggerKey),
+    init(
+        defaults: UserDefaults = .standard,
+        secretStore: SecretStoring = KeychainStore.shared,
+        loadInputDevices: Bool = true
+    ) {
+        self.defaults = defaults
+        self.secretStore = secretStore
+
+        playSound = (defaults.object(forKey: Keys.playSound) as? Bool) ?? true
+        autoSpace = (defaults.object(forKey: Keys.autoSpace) as? Bool) ?? true
+        smartCase = (defaults.object(forKey: Keys.smartCase) as? Bool) ?? true
+        voiceCommands = (defaults.object(forKey: Keys.voiceCommands) as? Bool) ?? true
+        duckAudio = (defaults.object(forKey: Keys.duckAudio) as? Bool) ?? true
+        if let rawKey = defaults.string(forKey: Keys.triggerKey),
            let parsedKey = TriggerKey(rawValue: rawKey) {
             triggerKey = parsedKey
         }
-        inputDeviceUID = UserDefaults.standard.string(forKey: Keys.inputDeviceUID) ?? ""
-        translatorEnabled = (UserDefaults.standard.object(forKey: Keys.translatorEnabled) as? Bool) ?? true
-        if let rawBackend = UserDefaults.standard.string(forKey: Keys.translatorBackend),
+        inputDeviceUID = defaults.string(forKey: Keys.inputDeviceUID) ?? ""
+        translatorEnabled = (defaults.object(forKey: Keys.translatorEnabled) as? Bool) ?? true
+        if let rawBackend = defaults.string(forKey: Keys.translatorBackend),
            let parsedBackend = TranslationBackend(rawValue: rawBackend) {
             translatorBackend = parsedBackend
         }
-        if let rawSource = UserDefaults.standard.string(forKey: Keys.translatorSourceLang),
+        if let rawSource = defaults.string(forKey: Keys.translatorSourceLang),
            let parsedSource = TranslationLanguage(rawValue: rawSource) {
             translatorSourceLang = parsedSource
         }
-        if let rawTarget = UserDefaults.standard.string(forKey: Keys.translatorTargetLang),
+        if let rawTarget = defaults.string(forKey: Keys.translatorTargetLang),
            let parsedTarget = TranslationLanguage(rawValue: rawTarget) {
             translatorTargetLang = parsedTarget
         }
-        translatorEndpoint = UserDefaults.standard.string(forKey: Keys.translatorEndpoint) ?? TranslatorSettings.defaultEndpoint
-        translatorModel = UserDefaults.standard.string(forKey: Keys.translatorModel) ?? TranslatorSettings.defaultModel
-        translatorAPIKey = UserDefaults.standard.string(forKey: Keys.translatorAPIKey) ?? ""
-        availableInputDevices = AudioInputDevice.listInputDevices()
-        if let data = UserDefaults.standard.data(forKey: Keys.replacements),
+        translatorEndpoint = defaults.string(forKey: Keys.translatorEndpoint) ?? TranslatorSettings.defaultEndpoint
+        translatorModel = defaults.string(forKey: Keys.translatorModel) ?? TranslatorSettings.defaultModel
+
+        // Migrate any legacy plaintext API key from UserDefaults into Keychain.
+        if let legacyKey = defaults.string(forKey: Keys.translatorAPIKey), !legacyKey.isEmpty {
+            translatorAPIKey = legacyKey
+            if secretStore.set(legacyKey, account: Keys.translatorAPIKey) {
+                defaults.removeObject(forKey: Keys.translatorAPIKey)
+                Log.write("migrated translator API key to Keychain")
+            }
+        } else {
+            if defaults.object(forKey: Keys.translatorAPIKey) != nil {
+                defaults.removeObject(forKey: Keys.translatorAPIKey)
+            }
+            translatorAPIKey = secretStore.get(account: Keys.translatorAPIKey) ?? ""
+        }
+
+        if loadInputDevices {
+            availableInputDevices = AudioInputDevice.listInputDevices()
+        }
+        if let data = defaults.data(forKey: Keys.replacements),
            let decoded = try? JSONDecoder().decode([Replacement].self, from: data) {
             replacements = decoded
         } else {
@@ -159,6 +235,8 @@ final class AppState: ObservableObject {
                 Replacement(from: "кубернетес", to: "Kubernetes")
             ]
         }
+
+        isInitialized = true
     }
 
     var protectedCapitalizedTerms: [String] {
@@ -220,7 +298,7 @@ final class AppState: ObservableObject {
 
     private func persistReplacements() {
         if let data = try? JSONEncoder().encode(replacements) {
-            UserDefaults.standard.set(data, forKey: Keys.replacements)
+            defaults.set(data, forKey: Keys.replacements)
         }
     }
 }

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct ModelPreset: Codable, Identifiable, Equatable {
@@ -7,6 +8,7 @@ struct ModelPreset: Codable, Identifiable, Equatable {
     var sizeLabel: String
     var fileName: String
     var remoteURLString: String?
+    var sha256: String? = nil
     var isCustom: Bool = false
 
     var remoteURL: URL? {
@@ -74,6 +76,8 @@ enum ModelManagerError: LocalizedError {
     case invalidURL
     case httpStatus(Int)
     case fileTooSmall
+    case invalidFormat(String)
+    case checksumMismatch
     case missingRemoteURL
 
     var errorDescription: String? {
@@ -84,6 +88,10 @@ enum ModelManagerError: LocalizedError {
             return "Сервер вернул ошибку HTTP \(code)"
         case .fileTooSmall:
             return "Скачанный файл повреждён или слишком мал"
+        case .invalidFormat(let expected):
+            return "Файл не соответствует формату \(expected)"
+        case .checksumMismatch:
+            return "Контрольная сумма SHA-256 не совпала — файл повреждён или подменён"
         case .missingRemoteURL:
             return "У этой модели нет ссылки для скачивания"
         }
@@ -258,9 +266,51 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
         return preset
     }
 
+    static func verifyModelFile(
+        at url: URL,
+        fileName: String,
+        expectedSHA256: String? = nil,
+        minBytes: Int64 = 5_000_000
+    ) throws {
+        let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+        let bytes = (attrs[.size] as? Int64) ?? 0
+        guard bytes > minBytes else {
+            throw ModelManagerError.fileTooSmall
+        }
+
+        if fileName.lowercased().hasSuffix(".gguf") {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let header = try handle.read(upToCount: 4) ?? Data()
+            guard header == Data("GGUF".utf8) else {
+                throw ModelManagerError.invalidFormat("GGUF")
+            }
+        }
+
+        if let expected = expectedSHA256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !expected.isEmpty {
+            let actual = try sha256Hex(of: url)
+            guard actual == expected else {
+                throw ModelManagerError.checksumMismatch
+            }
+        }
+    }
+
+    static func sha256Hex(of url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let chunk = try handle.read(upToCount: 4 * 1024 * 1024), !chunk.isEmpty {
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
     func importLocalModel(from sourceURL: URL) throws -> ModelPreset {
-        try FileManager.default.createDirectory(at: modelsDirectory, withIntermediateDirectories: true)
         let fileName = sourceURL.lastPathComponent
+        try Self.verifyModelFile(at: sourceURL, fileName: fileName, minBytes: 0)
+
+        try FileManager.default.createDirectory(at: modelsDirectory, withIntermediateDirectories: true)
         let destination = modelsDirectory.appendingPathComponent(fileName)
 
         if sourceURL.standardizedFileURL != destination.standardizedFileURL {
@@ -338,10 +388,10 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
             return
         }
 
-        let attrs = try? FileManager.default.attributesOfItem(atPath: location.path)
-        let bytes = (attrs?[.size] as? Int64) ?? 0
-        guard bytes > 5_000_000 else {
-            finishDownload(modelID: modelID, result: .failure(ModelManagerError.fileTooSmall))
+        do {
+            try Self.verifyModelFile(at: location, fileName: target.fileName, expectedSHA256: target.sha256)
+        } catch {
+            finishDownload(modelID: modelID, result: .failure(error))
             return
         }
 

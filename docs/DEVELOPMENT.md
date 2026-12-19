@@ -4,6 +4,7 @@
 
 ```bash
 swift build
+swift test
 ./build_app.sh            # dist/Ruspher.app
 ./build_app.sh --install  # собрать и положить в /Applications
 ./make_dmg.sh             # dist/Ruspher.dmg

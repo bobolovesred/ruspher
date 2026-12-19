@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 
 enum TriggerKey: String, CaseIterable, Identifiable, Codable {
     case rightOption
@@ -78,6 +79,8 @@ final class HotkeyMonitor {
     private var localFlags: Any?
     private var globalKeys: Any?
     private var localKeys: Any?
+    private var escapeEventTap: CFMachPort?
+    private var escapeRunLoopSource: CFRunLoopSource?
 
     private var isDown = false
     private var isLocked = false
@@ -114,23 +117,90 @@ final class HotkeyMonitor {
             return event
         }
 
-        globalKeys = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.keyCode == self.escapeKeyCode else { return }
-            if self.onCancel?() == true {
-                self.resetLock()
+        if !installEscapeEventTap() {
+            globalKeys = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, event.keyCode == self.escapeKeyCode else { return }
+                if self.onCancel?() == true {
+                    self.resetLock()
+                }
+            }
+            localKeys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, event.keyCode == self.escapeKeyCode else { return event }
+                if self.onCancel?() == true {
+                    self.resetLock()
+                    return nil
+                }
+                return event
             }
         }
-        localKeys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.keyCode == self.escapeKeyCode else { return event }
-            if self.onCancel?() == true {
-                self.resetLock()
+    }
+
+    private func installEscapeEventTap() -> Bool {
+        guard escapeEventTap == nil else { return true }
+        let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        let callback: CGEventTapCallBack = { _, type, event, userInfo in
+            guard let userInfo else { return Unmanaged.passUnretained(event) }
+            let monitor = Unmanaged<HotkeyMonitor>.fromOpaque(userInfo).takeUnretainedValue()
+
+            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                if let tap = monitor.escapeEventTap {
+                    CGEvent.tapEnable(tap: tap, enable: true)
+                }
+                return Unmanaged.passUnretained(event)
+            }
+
+            guard type == .keyDown else {
+                return Unmanaged.passUnretained(event)
+            }
+
+            let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+            guard keyCode == monitor.escapeKeyCode else {
+                return Unmanaged.passUnretained(event)
+            }
+
+            if monitor.onCancel?() == true {
+                monitor.resetLock()
                 return nil
             }
-            return event
+            return Unmanaged.passUnretained(event)
+        }
+
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: mask,
+            callback: callback,
+            userInfo: refcon
+        ) else {
+            Log.write("hotkey: CGEventTap unavailable, falling back to NSEvent monitor for Esc")
+            return false
+        }
+
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        escapeEventTap = tap
+        escapeRunLoopSource = source
+        Log.write("hotkey: installed CGEventTap for Esc cancellation")
+        return true
+    }
+
+    private func removeEscapeEventTap() {
+        if let source = escapeRunLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            escapeRunLoopSource = nil
+        }
+        if let tap = escapeEventTap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+            escapeEventTap = nil
         }
     }
 
     func stop() {
+        removeEscapeEventTap()
         if let globalFlags { NSEvent.removeMonitor(globalFlags) }
         if let localFlags { NSEvent.removeMonitor(localFlags) }
         if let globalKeys { NSEvent.removeMonitor(globalKeys) }
@@ -143,6 +213,10 @@ final class HotkeyMonitor {
         lastQuickTapAt = nil
         lastPressAt = nil
         resetLock()
+    }
+
+    deinit {
+        stop()
     }
 
     func resetLock() {

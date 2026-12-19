@@ -1,0 +1,210 @@
+import AppKit
+import Foundation
+
+/// Owns ASR model selection, loading, downloading, importing, and deletion.
+/// Keeps model lifecycle orchestration out of `AppDelegate`.
+final class ModelCoordinator {
+    private let state: AppState
+    private let engine: TranscriptionEngine
+    private let overlay: OverlayController
+    private let canSwitchModel: () -> Bool
+    private let onMenuRefresh: () -> Void
+    private let onFirstRunReady: () -> Void
+
+    private(set) var isLoadingModel = false
+
+    init(
+        state: AppState,
+        engine: TranscriptionEngine,
+        overlay: OverlayController,
+        canSwitchModel: @escaping () -> Bool,
+        onMenuRefresh: @escaping () -> Void,
+        onFirstRunReady: @escaping () -> Void
+    ) {
+        self.state = state
+        self.engine = engine
+        self.overlay = overlay
+        self.canSwitchModel = canSwitchModel
+        self.onMenuRefresh = onMenuRefresh
+        self.onFirstRunReady = onFirstRunReady
+    }
+
+    func prepareModel() {
+        state.syncModelsFromManager()
+        let active = ModelManager.shared.activeModel
+        guard ModelManager.shared.isPresent(active) else {
+            state.modelReady = false
+            state.statusText = "Модель не скачана"
+            onMenuRefresh()
+            return
+        }
+        loadModel(active, notify: false)
+    }
+
+    func selectAndLoadModel(_ preset: ModelPreset, notify: Bool) {
+        guard canSwitchModel() else {
+            overlay.message("Закончите диктовку", autoHide: 1.8)
+            return
+        }
+        guard !isLoadingModel else {
+            overlay.message("Модель загружается", autoHide: 1.8)
+            return
+        }
+        ModelManager.shared.activeModelID = preset.id
+        state.syncModelsFromManager()
+
+        guard ModelManager.shared.isPresent(preset) else {
+            state.modelReady = false
+            state.statusText = "Модель не скачана"
+            onMenuRefresh()
+            return
+        }
+        loadModel(preset, notify: notify)
+    }
+
+    func loadModel(_ preset: ModelPreset, notify: Bool) {
+        guard !isLoadingModel else { return }
+        isLoadingModel = true
+        state.modelLoading = true
+        state.lastError = nil
+        state.statusText = "Загружаю \(preset.name)…"
+        state.modelReady = false
+        onMenuRefresh()
+
+        let url = ModelManager.shared.url(for: preset)
+        engine.loadModel(at: url.path) { [weak self] result in
+            guard let self else { return }
+            self.isLoadingModel = false
+            self.state.modelLoading = false
+            switch result {
+            case .success(let arch):
+                Log.write("model load success name=\(preset.name) arch=\(arch)")
+                self.state.modelReady = true
+                self.state.loadedArch = arch
+                self.state.statusText = "Модель готова"
+                self.overlay.model.accentHex = preset.accentHex
+                self.onMenuRefresh()
+                if notify {
+                    self.overlay.message("\(preset.name) готова", autoHide: 1.6)
+                } else {
+                    self.onFirstRunReady()
+                }
+            case .failure(let error):
+                Log.write("model load failed name=\(preset.name) error=\(error)")
+                self.state.modelReady = false
+                self.state.loadedArch = nil
+                self.state.statusText = "Ошибка загрузки модели"
+                self.state.lastError = "\(preset.name): \(error.localizedDescription)"
+                self.onMenuRefresh()
+                self.overlay.message("Ошибка модели", autoHide: 2.5)
+            }
+        }
+    }
+
+    func downloadModel(_ preset: ModelPreset? = nil) {
+        let target = preset ?? state.activeModel
+        guard !state.modelDownloading else { return }
+        state.modelDownloading = true
+        state.downloadingModelID = target.id
+        state.downloadProgress = 0
+        state.lastError = nil
+        if target.id == state.activeModelID {
+            state.statusText = "Скачиваю \(target.name)…"
+        }
+        onMenuRefresh()
+
+        ModelManager.shared.onProgress = { [weak self] modelID, progress in
+            guard let self, self.state.downloadingModelID == modelID else { return }
+            self.state.downloadProgress = progress
+        }
+        ModelManager.shared.onFinish = { [weak self] modelID, result in
+            guard let self else { return }
+            self.state.modelDownloading = false
+            self.state.downloadingModelID = nil
+            self.state.syncModelsFromManager()
+            let finished = self.state.models.first(where: { $0.id == modelID }) ?? target
+
+            switch result {
+            case .success:
+                self.selectAndLoadModel(finished, notify: true)
+            case .failure(let error):
+                if (error as NSError).code == NSURLErrorCancelled {
+                    self.state.statusText = self.state.modelReady ? "Модель готова" : "Загрузка отменена"
+                } else {
+                    if finished.id == self.state.activeModelID {
+                        self.state.statusText = "Ошибка скачивания"
+                    }
+                    self.state.lastError = error.localizedDescription
+                }
+                self.onMenuRefresh()
+            }
+        }
+
+        ModelManager.shared.download(model: target)
+    }
+
+    func cancelDownload() {
+        ModelManager.shared.cancel()
+        state.modelDownloading = false
+        state.downloadingModelID = nil
+        state.downloadProgress = 0
+        state.statusText = state.modelReady ? "Модель готова" : "Загрузка отменена"
+        onMenuRefresh()
+    }
+
+    func deleteModel(_ preset: ModelPreset) {
+        guard !isLoadingModel else { return }
+        guard !state.modelDownloading || state.downloadingModelID != preset.id else { return }
+        let wasActive = (preset.id == state.activeModelID)
+        ModelManager.shared.delete(preset)
+        state.syncModelsFromManager()
+        if wasActive {
+            prepareModel()
+        } else {
+            onMenuRefresh()
+        }
+    }
+
+    func addCustomModel(name: String, urlString: String) {
+        state.lastError = nil
+        do {
+            let preset = try ModelManager.shared.addCustomModel(name: name, urlString: urlString)
+            state.customModelName = ""
+            state.customModelURL = ""
+            state.syncModelsFromManager()
+            if ModelManager.shared.isPresent(preset) {
+                selectAndLoadModel(preset, notify: true)
+            } else {
+                downloadModel(preset)
+            }
+        } catch {
+            state.lastError = error.localizedDescription
+        }
+    }
+
+    func importLocalModel() {
+        let panel = NSOpenPanel()
+        panel.title = "Выберите файл модели (.gguf или .bin)"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Выбрать"
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let ext = url.pathExtension.lowercased()
+        guard ext == "gguf" || ext == "bin" else {
+            state.lastError = "Поддерживаются файлы .gguf и .bin"
+            return
+        }
+
+        do {
+            let preset = try ModelManager.shared.importLocalModel(from: url)
+            state.lastError = nil
+            state.syncModelsFromManager()
+            selectAndLoadModel(preset, notify: true)
+        } catch {
+            state.lastError = error.localizedDescription
+        }
+    }
+}

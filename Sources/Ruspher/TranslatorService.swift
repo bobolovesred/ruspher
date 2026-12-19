@@ -167,14 +167,30 @@ enum TranslatorService {
             let pair = "\(source.code) → \(target.code)"
             switch status {
             case .installed:
-                let session = TranslationSession(
-                    installedSource: source.localeLanguage,
-                    target: target.localeLanguage
-                )
-                let response = try await session.translate(text)
-                let output = response.targetText.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !output.isEmpty else { throw TranslatorError.emptyResponse }
-                return output
+                let maxAttempts = 2
+                var lastError: Error?
+                for attempt in 1...maxAttempts {
+                    do {
+                        let session = TranslationSession(
+                            installedSource: source.localeLanguage,
+                            target: target.localeLanguage
+                        )
+                        let response = try await session.translate(text)
+                        let output = response.targetText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !output.isEmpty else { throw TranslatorError.emptyResponse }
+                        return output
+                    } catch let error as TranslatorError {
+                        throw error
+                    } catch {
+                        lastError = error
+                        if attempt < maxAttempts {
+                            let ns = error as NSError
+                            Log.write("apple translation transient error (\(ns.domain)#\(ns.code): \(ns.localizedDescription)); retrying")
+                            try? await Task.sleep(nanoseconds: 250_000_000)
+                        }
+                    }
+                }
+                throw lastError ?? TranslatorError.emptyResponse
             case .needsDownload:
                 throw TranslatorError.packNotInstalled(pair)
             case .unsupported, .unavailableOS:

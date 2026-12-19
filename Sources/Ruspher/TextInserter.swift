@@ -68,6 +68,23 @@ enum TextInserter {
         }
     }
 
+    private static let insertQueue = DispatchQueue(label: "dev.ruspher.inserter", qos: .userInteractive)
+
+    private struct FrontAppSnapshot {
+        let pid: pid_t?
+        let name: String
+        let bundleID: String?
+
+        static func captureCurrent() -> FrontAppSnapshot {
+            let app = NSWorkspace.shared.frontmostApplication
+            return FrontAppSnapshot(
+                pid: app?.processIdentifier,
+                name: app?.localizedName ?? "?",
+                bundleID: app?.bundleIdentifier
+            )
+        }
+    }
+
     @discardableResult
     static func insert(
         _ text: String,
@@ -81,13 +98,80 @@ enum TextInserter {
             return false
         }
 
-        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let frontApp = FrontAppSnapshot.captureCurrent()
         let axOutcome = insertViaAccessibility(
             text,
+            frontApp: frontApp,
             autoSpace: autoSpace,
             smartCase: smartCase,
             protectedTerms: protectedTerms
         )
+        return finalizeInsert(
+            axOutcome: axOutcome,
+            frontPID: frontApp.pid,
+            autoSpace: autoSpace,
+            smartCase: smartCase,
+            protectedTerms: protectedTerms
+        )
+    }
+
+    /// Runs Accessibility lookup, write, and async-verification polling off the
+    /// main thread so slow/Electron apps never stall the overlay animation.
+    /// Clipboard fallback and completion always run on the main thread.
+    static func insertAsync(
+        _ text: String,
+        autoSpace: Bool = true,
+        smartCase: Bool = true,
+        protectedTerms: [String] = [],
+        completion: @escaping (Bool) -> Void
+    ) {
+        let runOnMain = {
+            guard !text.isEmpty else {
+                completion(true)
+                return
+            }
+            guard isAccessibilityTrusted() else {
+                Log.write("insert: accessibility not granted")
+                completion(false)
+                return
+            }
+
+            let frontApp = FrontAppSnapshot.captureCurrent()
+            insertQueue.async {
+                let axOutcome = insertViaAccessibility(
+                    text,
+                    frontApp: frontApp,
+                    autoSpace: autoSpace,
+                    smartCase: smartCase,
+                    protectedTerms: protectedTerms
+                )
+                DispatchQueue.main.async {
+                    let ok = finalizeInsert(
+                        axOutcome: axOutcome,
+                        frontPID: frontApp.pid,
+                        autoSpace: autoSpace,
+                        smartCase: smartCase,
+                        protectedTerms: protectedTerms
+                    )
+                    completion(ok)
+                }
+            }
+        }
+
+        if Thread.isMainThread {
+            runOnMain()
+        } else {
+            DispatchQueue.main.async(execute: runOnMain)
+        }
+    }
+
+    private static func finalizeInsert(
+        axOutcome: AXInsertOutcome,
+        frontPID: pid_t?,
+        autoSpace: Bool,
+        smartCase: Bool,
+        protectedTerms: [String]
+    ) -> Bool {
         if axOutcome.inserted {
             recordInsertion(axOutcome.text, pid: frontPID)
             return true
@@ -204,7 +288,7 @@ enum TextInserter {
         "AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"
     ]
 
-    private static func focusedElement() -> AXUIElement? {
+    private static func focusedElement(pid: pid_t?) -> AXUIElement? {
         // Some apps (Telegram/Qt among them) expose no system-wide focused
         // element but do expose an application-level one.
         let system = AXUIElementCreateSystemWide()
@@ -212,8 +296,8 @@ enum TextInserter {
             return element
         }
 
-        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
-        let appElement = AXUIElementCreateApplication(app.processIdentifier)
+        guard let pid else { return nil }
+        let appElement = AXUIElementCreateApplication(pid)
         return elementAttribute(appElement, kAXFocusedUIElementAttribute as CFString)
     }
 
@@ -297,21 +381,21 @@ enum TextInserter {
 
     private static func insertViaAccessibility(
         _ text: String,
+        frontApp: FrontAppSnapshot,
         autoSpace: Bool,
         smartCase: Bool,
         protectedTerms: [String]
     ) -> AXInsertOutcome {
-        guard let element = focusedElement() else {
+        guard let element = focusedElement(pid: frontApp.pid) else {
             Log.write("insert target: no focused element")
             return AXInsertOutcome(inserted: false, text: text, inspectedContext: false)
         }
-        // Prevent a sluggish or hung target app from freezing the main thread.
+        // Prevent a sluggish or hung target app from freezing the inserter queue.
         AXUIElementSetMessagingTimeout(element, 0.8)
 
         let role = stringAttribute(element, kAXRoleAttribute as CFString) ?? "?"
-        let frontApp = NSWorkspace.shared.frontmostApplication
-        let app = frontApp?.localizedName ?? "?"
-        let cacheKey = frontApp?.bundleIdentifier.map { "\($0)::\(role)" }
+        let app = frontApp.name
+        let cacheKey = frontApp.bundleID.map { "\($0)::\(role)" }
         let hint = cachedStrategy(for: cacheKey)
         Log.write("insert target: app=\(app) role=\(role)\(hint.map { " hint=\($0.rawValue)" } ?? "")")
 
@@ -628,14 +712,17 @@ enum TextInserter {
     /// `Ruspher --ax-dump` while the target field is focused. Prints roles and
     /// settability flags without dumping the actual text.
     static func dumpFocusedElement() {
-        let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        let app = frontApp?.localizedName ?? "?"
         print("axTrusted=\(isAccessibilityTrusted()) frontmost=\(app)")
 
-        let appElement = NSWorkspace.shared.frontmostApplication.map {
-            AXUIElementCreateApplication($0.processIdentifier)
+        let frontPID = frontApp?.processIdentifier
+        let appElement = frontPID.map {
+            AXUIElementCreateApplication($0)
         }
 
-        if let element = focusedElement() {
+        let focused = focusedElement(pid: frontPID)
+        if let element = focused {
             describe(element, prefix: "focused")
         } else if let element = appElement.flatMap({
             elementAttribute($0, kAXFocusedUIElementAttribute as CFString)
@@ -645,7 +732,7 @@ enum TextInserter {
             print("focused=nil")
         }
 
-        let window = focusedElement().flatMap {
+        let window = focused.flatMap {
             elementAttribute($0, kAXWindowAttribute as CFString)
         }
             ?? elementAttribute(AXUIElementCreateSystemWide(), kAXFocusedWindowAttribute as CFString)

@@ -19,6 +19,11 @@ let package = Package(
                 .product(name: "TranscribeCpp", package: "transcribe-cpp-swift")
             ],
             path: "Sources/Ruspher"
+        ),
+        .testTarget(
+            name: "RuspherTests",
+            dependencies: ["Ruspher"],
+            path: "Tests/RuspherTests"
         )
     ]
 )
