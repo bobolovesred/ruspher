@@ -27,6 +27,7 @@
 "menu.translate_last" = "Translate last (%@)";
 "menu.retranscribe_last" = "Re-transcribe last";
 "menu.retranscribe_empty" = "No audio recorded yet";
+"menu.transcribe_file" = "Transcribe audio file…";
 "menu.model_not_loaded" = "Model not loaded";
 "menu.model_ready_named" = "%@ · ready";
 "menu.model_download_suffix" = "%@ (download)";
@@ -54,6 +55,8 @@
 "overlay.translator_disabled" = "Translator is disabled";
 "overlay.limit_reached" = "Recording limit: %d min";
 "overlay.translation_error" = "Translation error";
+"overlay.file_transcribed_copied" = "Transcribed & copied";
+"overlay.file_transcribe_error" = "Could not transcribe file";
 
 "alert.ax.title" = "Ruspher needs Accessibility access";
 "alert.ax.body" = "Without it, the global hotkey and text insertion into other apps won't work.\n\n1. Open System Settings → Privacy & Security → Accessibility\n2. Enable Ruspher (or add it with «+»)\n3. Quit and reopen Ruspher";
@@ -182,6 +185,11 @@
 "dict.to_placeholder" = "written";
 "dict.delete_rule" = "Delete rule";
 "dict.add_rule" = "Add rule";
+"dict.export" = "Export JSON…";
+"dict.import" = "Import JSON…";
+"dict.exported" = "Exported %d rules";
+"dict.imported" = "Imported %d rules";
+"dict.import_error" = "Could not import dictionary JSON";
 
 /* Settings History */
 "history.title" = "History";
@@ -227,6 +235,7 @@
 "translator.ollama.model" = "Model";
 "translator.ollama.presets" = "Presets:";
 "translator.ollama.api_key_placeholder" = "Optional (leave empty for local servers)";
+"translator.ollama.insecure_http_warning" = "API key is sent over unencrypted HTTP to a remote host. Prefer HTTPS.";
 "translator.test.title" = "Test translation";
 "translator.test.placeholder" = "Enter a test phrase…";
 "translator.test.default_input" = "Привет, можешь посмотреть этот пул-реквест и сказать, всё ли ок?";

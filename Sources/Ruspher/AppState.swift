@@ -306,6 +306,23 @@ final class AppState: ObservableObject {
         Self.applyCompiledReplacements(compiledReplacements, to: text, voiceCommands: voiceCommands)
     }
 
+    /// Merges imported dictionary rules, skipping blank keys and case-insensitive duplicates.
+    @discardableResult
+    func mergeReplacements(_ incoming: [Replacement]) -> Int {
+        var existing = Set(replacements.map { $0.from.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        var added = 0
+        for rule in incoming {
+            let from = rule.from.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !from.isEmpty else { continue }
+            let key = from.lowercased()
+            guard !existing.contains(key) else { continue }
+            existing.insert(key)
+            replacements.append(Replacement(from: from, to: rule.to))
+            added += 1
+        }
+        return added
+    }
+
     static func applyReplacements(_ rules: [Replacement], to text: String, voiceCommands: Bool = true) -> String {
         applyCompiledReplacements(compileReplacements(rules), to: text, voiceCommands: voiceCommands)
     }

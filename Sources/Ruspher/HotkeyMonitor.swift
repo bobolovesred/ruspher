@@ -62,6 +62,9 @@ final class HotkeyMonitor {
     var onUpgradeToTranslate: (() -> Void)?
     var onRelease: (() -> Void)?
     var onHandsFreeLock: (() -> Void)?
+    /// Called when a non-modifier key is pressed shortly after holding the trigger key
+    /// (e.g. Option+Left Arrow, Option+Backspace), so shortcuts cancel dictation cleanly.
+    var onChordInterrupt: (() -> Void)?
     /// Returns true if an active dictation was cancelled (so Esc should be consumed).
     var onCancel: (() -> Bool)?
 
@@ -93,6 +96,7 @@ final class HotkeyMonitor {
     private let rightShiftKeyCode: UInt16 = 60
     private let maxQuickTapDuration: TimeInterval = 0.32
     private let doubleTapWindow: TimeInterval = 0.40
+    private let chordInterruptWindow: TimeInterval = 0.60
 
     private func isTranslateModifierPresent(in flags: NSEvent.ModifierFlags) -> Bool {
         if triggerKey == .rightShift {
@@ -119,18 +123,11 @@ final class HotkeyMonitor {
 
         if !installEscapeEventTap() {
             globalKeys = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, event.keyCode == self.escapeKeyCode else { return }
-                if self.onCancel?() == true {
-                    self.resetLock()
-                }
+                self?.processKeyDown(keyCode: event.keyCode, now: Date())
             }
             localKeys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, event.keyCode == self.escapeKeyCode else { return event }
-                if self.onCancel?() == true {
-                    self.resetLock()
-                    return nil
-                }
-                return event
+                guard let self else { return event }
+                return self.processKeyDown(keyCode: event.keyCode, now: Date()) ? nil : event
             }
         }
     }
@@ -155,12 +152,7 @@ final class HotkeyMonitor {
             }
 
             let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
-            guard keyCode == monitor.escapeKeyCode else {
-                return Unmanaged.passUnretained(event)
-            }
-
-            if monitor.onCancel?() == true {
-                monitor.resetLock()
+            if monitor.processKeyDown(keyCode: keyCode, now: Date()) {
                 return nil
             }
             return Unmanaged.passUnretained(event)
@@ -224,6 +216,34 @@ final class HotkeyMonitor {
         if !isDown {
             ignoreNextRelease = false
         }
+    }
+
+    /// Returns true if the key event should be consumed (Esc during active dictation).
+    @discardableResult
+    func processKeyDown(keyCode: UInt16, now: Date = Date()) -> Bool {
+        if keyCode == escapeKeyCode {
+            if onCancel?() == true {
+                resetLock()
+                return true
+            }
+            return false
+        }
+
+        // If the user presses a regular key shortly after holding the trigger modifier
+        // (e.g. Option+Left Arrow, Option+Backspace, Cmd+C), abort silently without
+        // consuming the shortcut and ignore the upcoming modifier release.
+        if isDown,
+           !isLocked,
+           keyCode != triggerKey.keyCode,
+           !isTranslateModifierKeyCode(keyCode),
+           let pressedAt = lastPressAt,
+           now.timeIntervalSince(pressedAt) <= chordInterruptWindow {
+            ignoreNextRelease = true
+            lastQuickTapAt = nil
+            lastPressAt = nil
+            onChordInterrupt?()
+        }
+        return false
     }
 
     private func handleFlags(_ event: NSEvent) {

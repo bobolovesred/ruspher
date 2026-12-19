@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case general, stats, models, translator, dictionary, history, about
@@ -34,6 +35,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
 struct SettingsRootView: View {
     @ObservedObject var state: AppState
     @ObservedObject var history: HistoryStore
+    @State private var dictionaryStatus: String?
 
     private var appVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.0"
@@ -673,7 +675,27 @@ struct SettingsRootView: View {
 
     private var dictionary: some View {
         VStack(alignment: .leading, spacing: 20) {
-            header(title: L10n.tr("dict.title"), subtitle: L10n.tr("dict.subtitle"))
+            HStack(alignment: .firstTextBaseline) {
+                header(title: L10n.tr("dict.title"), subtitle: L10n.tr("dict.subtitle"))
+                Spacer()
+                HStack(spacing: 8) {
+                    Button(L10n.tr("dict.import")) {
+                        importDictionary()
+                    }
+                    .controlSize(.small)
+                    Button(L10n.tr("dict.export")) {
+                        exportDictionary()
+                    }
+                    .controlSize(.small)
+                    .disabled(state.replacements.isEmpty)
+                }
+            }
+
+            if let dictionaryStatus {
+                Text(dictionaryStatus)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
 
             SettingsSectionGroup(
                 title: L10n.tr("dict.rules.title"),
@@ -722,6 +744,44 @@ struct SettingsRootView: View {
                     .buttonStyle(.plain)
                 }
             }
+        }
+    }
+
+    private func exportDictionary() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "ruspher-dictionary.json"
+        panel.allowedContentTypes = [.json]
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let cleaned = state.replacements.filter { !$0.from.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        do {
+            let data = try encoder.encode(cleaned)
+            try data.write(to: url, options: .atomic)
+            dictionaryStatus = L10n.tr("dict.exported", cleaned.count)
+        } catch {
+            dictionaryStatus = error.localizedDescription
+        }
+    }
+
+    private func importDictionary() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.json]
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            let data = try Data(contentsOf: url)
+            let imported = try JSONDecoder().decode([Replacement].self, from: data)
+            let added = state.mergeReplacements(imported)
+            dictionaryStatus = L10n.tr("dict.imported", added)
+        } catch {
+            dictionaryStatus = L10n.tr("dict.import_error")
         }
     }
 

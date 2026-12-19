@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let state = AppState()
@@ -33,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var translateLastItem: NSMenuItem?
     private var retranscribeLastItem: NSMenuItem?
     private var retranscribeSubmenu: NSMenu?
+    private var transcribeFileItem: NSMenuItem?
     private var settingsWindow: NSWindow?
     private var onboardingWindow: NSWindow?
     private var permissionTimer: Timer?
@@ -48,6 +50,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var lastTranscript: String = ""
     private var lastOriginalTranscript: String = ""
     private var lastAudioCapture: LastAudioCapture?
+    private var lastAudioExpiryWork: DispatchWorkItem?
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
+    private static let lastAudioRetentionSeconds: TimeInterval = 15 * 60
     private var recordingAppName = "—"
     private var recordingStartedAt: Date?
     private var recordingLimitWork: DispatchWorkItem?
@@ -74,12 +79,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         setupQuickHistory()
         setupHotkey()
         setupRecorder()
+        setupMemoryPressureHandler()
         requestPermissions()
         startPermissionPolling()
         models.prepareModel()
         presentStartupWindow()
         handlePreviewIfNeeded()
         scheduleUpdateCheck()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            handleURL(url)
+        }
+    }
+
+    private func handleURL(_ url: URL) {
+        guard url.scheme?.lowercased() == "ruspher" else { return }
+        let action = (url.host ?? url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))).lowercased()
+        Log.write("url action=\(action)")
+        switch action {
+        case "dictate", "toggle":
+            toggleDictation()
+        case "translate":
+            toggleTranslateDictation()
+        case "paste-last", "paste":
+            pasteLastTranscript()
+        case "history", "quick-history":
+            toggleQuickHistory()
+        case "settings":
+            openSettings()
+        case "stats":
+            openStats()
+        case "models":
+            openModels()
+        case "transcribe-file", "file":
+            transcribeAudioFile()
+        default:
+            Log.write("url action ignored: \(action)")
+        }
+    }
+
+    private func setupMemoryPressureHandler() {
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self] in
+            self?.clearLastAudioCapture()
+            Log.write("memory pressure: cleared cached audio clip")
+        }
+        source.resume()
+        memoryPressureSource = source
+    }
+
+    private func retainLastAudioCapture(_ capture: LastAudioCapture) {
+        lastAudioCapture = capture
+        lastAudioExpiryWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.clearLastAudioCapture()
+        }
+        lastAudioExpiryWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.lastAudioRetentionSeconds, execute: work)
+    }
+
+    private func clearLastAudioCapture() {
+        lastAudioExpiryWork?.cancel()
+        lastAudioExpiryWork = nil
+        guard lastAudioCapture != nil else { return }
+        lastAudioCapture = nil
+        refreshMenu()
     }
 
     private var isPreviewing: Bool {
@@ -224,6 +290,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         retranscribeLastItem = retranscribeItem
         retranscribeSubmenu = retranscribeMenu
 
+        let transcribeFile = NSMenuItem(title: L10n.tr("menu.transcribe_file"), action: #selector(transcribeAudioFile), keyEquivalent: "")
+        transcribeFile.image = menuSymbol("doc.badge.plus")
+        transcribeFile.target = self
+        menu.addItem(transcribeFile)
+        transcribeFileItem = transcribeFile
+
         menu.addItem(.separator())
 
         let modelItem = NSMenuItem(title: L10n.tr("menu.model_not_loaded"), action: nil, keyEquivalent: "")
@@ -304,7 +376,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if self.state.translatorEnabled {
                 self.beginDictation(translate: true)
             } else {
-                self.beginDictation(translate: false)
+                self.overlay.message(L10n.tr("overlay.translator_disabled"), autoHide: 1.6)
             }
         }
         hotkey.onUpgradeToTranslate = { [weak self] in
@@ -325,6 +397,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.overlay.model.handsFree = true
             self.overlay.model.recordingStartedAt = self.recordingStartedAt ?? Date()
             self.haptic(.levelChange)
+        }
+        hotkey.onChordInterrupt = { [weak self] in
+            guard let self, self.phase == .recording, self.cancelDictation() else { return }
+            Log.write("hotkey chord interrupt (shortcut passed through)")
         }
         hotkey.onCancel = { [weak self] in
             guard let self, self.cancelDictation() else { return false }
@@ -389,15 +465,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         recorder.onError = { [weak self] message in
             guard let self else { return }
-            self.recordingLimitWork?.cancel()
-            self.recordingLimitWork = nil
-            self.silenceHintWork?.cancel()
-            self.silenceHintWork = nil
-            self.overlay.model.micSilentWarning = false
-            self.overlay.model.handsFree = false
-            self.overlay.model.recordingStartedAt = nil
-            self.overlay.model.translationBadge = nil
-            self.dictationTranslateMode = false
+            self.resetActiveRecordingUI()
             self.ducker.restore()
             self.hotkey.resetLock()
             self.phase = .idle
@@ -485,6 +553,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let hasAudio = lastAudioCapture != nil
         retranscribeLastItem?.isEnabled = hasAudio && phase == .idle && !models.isLoadingModel && !state.modelDownloading
+        transcribeFileItem?.isEnabled = state.modelReady && phase == .idle && !models.isLoadingModel && !state.modelDownloading
         if let retranscribeMenu = retranscribeSubmenu {
             retranscribeMenu.removeAllItems()
             if hasAudio {
@@ -791,15 +860,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             } else if !started {
                 self.hotkey.resetLock()
                 if self.phase == .recording, self.recordingStartedAt == startToken {
-                    self.recordingLimitWork?.cancel()
-                    self.recordingLimitWork = nil
-                    self.silenceHintWork?.cancel()
-                    self.silenceHintWork = nil
-                    self.overlay.model.micSilentWarning = false
-                    self.overlay.model.handsFree = false
-                    self.overlay.model.recordingStartedAt = nil
-                    self.overlay.model.translationBadge = nil
-                    self.dictationTranslateMode = false
+                    self.resetActiveRecordingUI()
                     self.ducker.restore()
                     self.phase = .idle
                     if self.overlay.model.state == .recording {
@@ -886,11 +947,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
 
             // Retain the most recent 16 kHz clip in memory for one-click retry / translation.
-            self.lastAudioCapture = LastAudioCapture(
+            self.retainLastAudioCapture(LastAudioCapture(
                 samples16k: samples,
                 duration: duration,
                 appName: self.recordingAppName
-            )
+            ))
             self.refreshMenu()
 
             self.haptic(.generic)
@@ -1007,9 +1068,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    @discardableResult
-    private func cancelDictation() -> Bool {
-        guard phase == .recording else { return false }
+    private func resetActiveRecordingUI() {
         recordingLimitWork?.cancel()
         recordingLimitWork = nil
         silenceHintWork?.cancel()
@@ -1019,6 +1078,94 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         overlay.model.recordingStartedAt = nil
         overlay.model.translationBadge = nil
         dictationTranslateMode = false
+    }
+
+    @objc private func transcribeAudioFile() {
+        guard phase == .idle else {
+            overlay.message(L10n.tr("overlay.finish_dictation"), autoHide: 1.8)
+            return
+        }
+        guard state.modelReady else {
+            overlay.message(L10n.tr("overlay.no_model"), autoHide: 2.0)
+            state.settingsSection = .models
+            showSettings()
+            return
+        }
+
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.audio]
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let fileURL = panel.url else { return }
+
+        phase = .transcribing
+        refreshMenu()
+        overlay.model.accentHex = state.activeModel.accentHex
+        overlay.model.translationBadge = nil
+        overlay.show(.transcribing, anchor: nil)
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            do {
+                let samples = try AudioFile.load(url: fileURL)
+                let audioDuration = Double(samples.count) / AudioResampler.targetSampleRate
+                guard !samples.isEmpty else {
+                    DispatchQueue.main.async {
+                        self.phase = .idle
+                        self.refreshMenu()
+                        self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.8)
+                    }
+                    return
+                }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.engine.transcribe(samples) { [weak self] result in
+                        guard let self else { return }
+                        self.phase = .idle
+                        switch result {
+                        case .success(let text):
+                            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !trimmed.isEmpty else {
+                                self.refreshMenu()
+                                self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.6)
+                                return
+                            }
+                            let prepared = self.state.applyReplacements(to: trimmed)
+                            self.lastTranscript = prepared
+                            self.lastOriginalTranscript = prepared
+                            self.history.add(
+                                text: prepared,
+                                appName: fileURL.lastPathComponent,
+                                duration: audioDuration
+                            )
+                            TextInserter.copyToClipboard(prepared)
+                            self.refreshMenu()
+                            self.overlay.message(L10n.tr("overlay.file_transcribed_copied"), autoHide: 2.4)
+                            Log.write("file transcribed name=\(fileURL.lastPathComponent) duration=\(String(format: "%.1f", audioDuration))s chars=\(prepared.count)")
+                        case .failure(let error):
+                            Log.write("file transcription failed: \(error.localizedDescription)")
+                            self.refreshMenu()
+                            self.overlay.message(L10n.tr("overlay.file_transcribe_error"), autoHide: 2.5)
+                        }
+                    }
+                }
+            } catch {
+                Log.write("audio file load failed: \(error.localizedDescription)")
+                DispatchQueue.main.async {
+                    self.phase = .idle
+                    self.refreshMenu()
+                    self.overlay.message(L10n.tr("overlay.file_transcribe_error"), autoHide: 2.5)
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    private func cancelDictation() -> Bool {
+        guard phase == .recording else { return false }
+        resetActiveRecordingUI()
         hitRecordingLimit = false
         hotkey.resetLock()
         ducker.restore()
@@ -1055,10 +1202,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        history.flush()
         ducker.restoreSync()
     }
 
     @objc private func quit() {
+        history.flush()
         ducker.restoreSync()
         // ggml's Metal teardown asserts in static destructors; exit directly.
         Log.flush()

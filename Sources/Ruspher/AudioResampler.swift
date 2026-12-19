@@ -167,6 +167,8 @@ final class StreamingAudioResampler {
         self.targetRate = targetRate
         self.maxOutputSamples = Int(targetRate * maxDurationSeconds)
         self.needsConversion = abs(sourceRate - targetRate) > 1
+        // Pre-allocate ~15s of 16 kHz PCM so short dictations avoid repeated array doublings.
+        self.outputSamples.reserveCapacity(min(self.maxOutputSamples, Int(targetRate * 15)))
 
         if needsConversion {
             guard

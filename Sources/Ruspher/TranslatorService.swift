@@ -283,13 +283,33 @@ enum TranslatorService {
         return cleaned
     }
 
+    static func isInsecureRemoteEndpoint(endpoint: String, apiKey: String) -> Bool {
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else { return false }
+        guard let url = URL(string: endpoint.trimmingCharacters(in: .whitespacesAndNewlines)),
+              url.scheme?.lowercased() == "http",
+              let host = url.host?.lowercased() else {
+            return false
+        }
+        return host != "localhost" && host != "127.0.0.1" && host != "::1" && !host.hasSuffix(".local")
+    }
+
+    private static let closedThinkRegex = try? NSRegularExpression(
+        pattern: "<think>[\\s\\S]*?</think>",
+        options: [.caseInsensitive]
+    )
+    private static let unclosedThinkRegex = try? NSRegularExpression(
+        pattern: "<think>[\\s\\S]*$",
+        options: [.caseInsensitive]
+    )
+
     static func stripReasoningAndWhitespace(_ text: String) -> String {
         var result = text
-        if let regex = try? NSRegularExpression(pattern: "<think>[\\s\\S]*?</think>", options: [.caseInsensitive]) {
+        if let regex = closedThinkRegex {
             let range = NSRange(result.startIndex..<result.endIndex, in: result)
             result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: "")
         }
-        if let unclosed = try? NSRegularExpression(pattern: "<think>[\\s\\S]*$", options: [.caseInsensitive]) {
+        if let unclosed = unclosedThinkRegex {
             let range = NSRange(result.startIndex..<result.endIndex, in: result)
             result = unclosed.stringByReplacingMatches(in: result, range: range, withTemplate: "")
         }

@@ -27,6 +27,7 @@
 "menu.translate_last" = "Перевести последнюю (%@)";
 "menu.retranscribe_last" = "Повторить распознавание";
 "menu.retranscribe_empty" = "Аудио ещё не записано";
+"menu.transcribe_file" = "Распознать аудиофайл…";
 "menu.model_not_loaded" = "Модель не загружена";
 "menu.model_ready_named" = "%@ · готова";
 "menu.model_download_suffix" = "%@ (скачать)";
@@ -54,6 +55,8 @@
 "overlay.translator_disabled" = "Переводчик выключен";
 "overlay.limit_reached" = "Лимит записи %d мин";
 "overlay.translation_error" = "Ошибка перевода";
+"overlay.file_transcribed_copied" = "Распознано и скопировано";
+"overlay.file_transcribe_error" = "Не удалось распознать файл";
 
 "alert.ax.title" = "Ruspher нужен Универсальный доступ";
 "alert.ax.body" = "Без этого не работают глобальный хоткей и вставка текста в другие приложения.\n\n1. Откройте System Settings → Privacy & Security → Accessibility\n2. Включите Ruspher (или добавьте через «+»)\n3. Полностью закройте и снова откройте Ruspher";
@@ -182,6 +185,11 @@
 "dict.to_placeholder" = "как писать";
 "dict.delete_rule" = "Удалить правило";
 "dict.add_rule" = "Добавить правило";
+"dict.export" = "Экспорт JSON…";
+"dict.import" = "Импорт JSON…";
+"dict.exported" = "Экспортировано правил: %d";
+"dict.imported" = "Импортировано правил: %d";
+"dict.import_error" = "Не удалось импортировать JSON-словарь";
 
 /* Settings History */
 "history.title" = "История";
@@ -227,6 +235,7 @@
 "translator.ollama.model" = "Модель";
 "translator.ollama.presets" = "Пресеты:";
 "translator.ollama.api_key_placeholder" = "Необязательно (для локального сервера оставьте пустым)";
+"translator.ollama.insecure_http_warning" = "API-ключ передаётся по незашифрованному HTTP на удалённый сервер. Лучше использовать HTTPS.";
 "translator.test.title" = "Проверка перевода";
 "translator.test.placeholder" = "Введите тестовую фразу…";
 "translator.test.default_input" = "Привет, можешь посмотреть этот пул-реквест и сказать, всё ли ок?";

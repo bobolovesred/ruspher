@@ -321,6 +321,7 @@ final class RuspherTests: XCTestCase {
         XCTAssertEqual(store.aggregates.totalWords, 10)
         XCTAssertEqual(store.aggregates.longestDictationWords, 5)
 
+        store.flush()
         let reloaded = HistoryStore(directory: dir, limit: 2)
         let stats = DictationStats.compute(from: reloaded.aggregates, now: now, calendar: calendar)
         XCTAssertEqual(stats.totalCount, 3)
@@ -426,5 +427,87 @@ final class RuspherTests: XCTestCase {
         XCTAssertEqual(QuickHistoryModel.filter(entries: entries, query: "xcode").map(\.text), ["Check pull request"])
         XCTAssertEqual(QuickHistoryModel.filter(entries: entries, query: "meeting").count, 1)
         XCTAssertTrue(QuickHistoryModel.filter(entries: entries, query: "nonexistent").isEmpty)
+    }
+
+    // MARK: - Chord Interrupt, Insecure HTTP Check, Dictionary Merge, Overlay Level
+
+    func testHotkeyMonitorChordInterruptCancelsAndIgnoresRelease() {
+        let monitor = HotkeyMonitor()
+        monitor.triggerKey = .leftOption
+
+        var presses = 0
+        var releases = 0
+        var interrupts = 0
+        monitor.onPress = { presses += 1 }
+        monitor.onRelease = { releases += 1 }
+        monitor.onChordInterrupt = { interrupts += 1 }
+
+        let t0 = Date(timeIntervalSince1970: 1000)
+        // User holds Left Option and presses Left Arrow (123) within 0.08s
+        monitor.processFlagsChange(keyCode: TriggerKey.leftOption.keyCode, modifierFlags: [.option], now: t0)
+        let consumed = monitor.processKeyDown(keyCode: 123, now: t0.addingTimeInterval(0.08))
+        monitor.processFlagsChange(keyCode: TriggerKey.leftOption.keyCode, modifierFlags: [], now: t0.addingTimeInterval(0.16))
+
+        XCTAssertFalse(consumed)
+        XCTAssertEqual(presses, 1)
+        XCTAssertEqual(interrupts, 1)
+        XCTAssertEqual(releases, 0)
+    }
+
+    func testInsecureRemoteEndpointDetection() {
+        XCTAssertFalse(TranslatorService.isInsecureRemoteEndpoint(
+            endpoint: "http://localhost:11434/v1/chat/completions",
+            apiKey: "secret"
+        ))
+        XCTAssertFalse(TranslatorService.isInsecureRemoteEndpoint(
+            endpoint: "http://127.0.0.1:8080/v1/chat/completions",
+            apiKey: "secret"
+        ))
+        XCTAssertFalse(TranslatorService.isInsecureRemoteEndpoint(
+            endpoint: "http://macbook.local:11434/v1/chat/completions",
+            apiKey: "secret"
+        ))
+        XCTAssertFalse(TranslatorService.isInsecureRemoteEndpoint(
+            endpoint: "https://api.example.com/v1/chat/completions",
+            apiKey: "secret"
+        ))
+        XCTAssertFalse(TranslatorService.isInsecureRemoteEndpoint(
+            endpoint: "http://api.example.com/v1/chat/completions",
+            apiKey: ""
+        ))
+        XCTAssertTrue(TranslatorService.isInsecureRemoteEndpoint(
+            endpoint: "http://api.example.com/v1/chat/completions",
+            apiKey: "sk-123"
+        ))
+    }
+
+    func testMergeReplacementsDeduplicatesCaseInsensitively() {
+        let suiteName = "dev.ruspher.dicttests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let state = AppState(defaults: defaults, secretStore: InMemorySecretStore(), loadInputDevices: false)
+        state.replacements = [Replacement(from: "гитхаб", to: "GitHub")]
+
+        let added = state.mergeReplacements([
+            Replacement(from: "ГитХаб", to: "GitHubDuplicate"),
+            Replacement(from: "   ", to: "Blank"),
+            Replacement(from: "кубернетес", to: "Kubernetes"),
+            Replacement(from: "КУБЕРНЕТЕС", to: "K8s")
+        ])
+
+        XCTAssertEqual(added, 1)
+        XCTAssertEqual(state.replacements.count, 2)
+        XCTAssertEqual(state.replacements.last?.to, "Kubernetes")
+    }
+
+    func testOverlayModelPushLevelSmoothsClampsAndResets() {
+        let model = OverlayModel()
+        model.pushLevel(1.5)
+        XCTAssertEqual(model.currentLevel, 1.0, accuracy: 0.0001)
+        model.pushLevel(0)
+        XCTAssertEqual(model.currentLevel, 0.72, accuracy: 0.0001)
+        model.resetLevels()
+        XCTAssertEqual(model.currentLevel, 0)
     }
 }

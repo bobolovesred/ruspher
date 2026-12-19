@@ -10,7 +10,7 @@ enum OverlayState: Equatable {
 
 final class OverlayModel: ObservableObject {
     @Published var state: OverlayState = .hidden
-    @Published var levels: [Float] = Array(repeating: 0, count: 48)
+    @Published var currentLevel: Float = 0
     @Published var message: String = ""
     @Published var accentHex: UInt32 = 0x9675FF
     @Published var micSilentWarning: Bool = false
@@ -18,18 +18,22 @@ final class OverlayModel: ObservableObject {
     @Published var recordingStartedAt: Date?
     @Published var translationBadge: String?
 
+    private var previousRawLevel: Float = 0
+
     func pushLevel(_ level: Float) {
-        levels.removeFirst()
-        levels.append(level)
+        let clamped = min(1, max(0, level))
+        let smoothed = max(clamped, previousRawLevel * 0.72)
+        previousRawLevel = clamped
+        if smoothed == 0 && currentLevel != 0 || abs(smoothed - currentLevel) > 0.008 {
+            currentLevel = smoothed
+        }
     }
 
     func resetLevels() {
-        levels = Array(repeating: 0, count: 48)
-    }
-
-    var currentLevel: Float {
-        let recent = levels.suffix(2)
-        return min(1, max(0, recent.max() ?? 0))
+        previousRawLevel = 0
+        if currentLevel != 0 {
+            currentLevel = 0
+        }
     }
 }
 

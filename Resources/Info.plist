@@ -22,9 +22,9 @@
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.6.0</string>
+    <string>0.7.0</string>
     <key>CFBundleVersion</key>
-    <string>8</string>
+    <string>9</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -35,5 +35,16 @@
     <string>Ruspher records your voice to transcribe it locally on this Mac.</string>
     <key>NSHumanReadableCopyright</key>
     <string>MIT · GigaAM-v4, Parakeet, Whisper, Qwen3-ASR</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>dev.ruspher.Ruspher</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>ruspher</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>

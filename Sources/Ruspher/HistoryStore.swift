@@ -93,6 +93,7 @@ final class HistoryStore: ObservableObject {
     private let limit: Int
     private let fileURL: URL
     private let statsURL: URL
+    private let writeQueue = DispatchQueue(label: "dev.ruspher.history", qos: .utility)
 
     init(directory: URL? = nil, limit: Int = 300) {
         let baseDirectory: URL
@@ -168,25 +169,36 @@ final class HistoryStore: ObservableObject {
         }
     }
 
+    func flush() {
+        writeQueue.sync {}
+    }
+
     private func saveEntries() {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted]
-        guard let data = try? encoder.encode(entries) else { return }
-        try? FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try? data.write(to: fileURL, options: .atomic)
+        let snapshot = entries
+        let targetURL = fileURL
+        writeQueue.async {
+            let encoder = JSONEncoder()
+            guard let data = try? encoder.encode(snapshot) else { return }
+            try? FileManager.default.createDirectory(
+                at: targetURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try? data.write(to: targetURL, options: .atomic)
+        }
     }
 
     private func saveAggregates() {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(aggregates) else { return }
-        try? FileManager.default.createDirectory(
-            at: statsURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try? data.write(to: statsURL, options: .atomic)
+        let snapshot = aggregates
+        let targetURL = statsURL
+        writeQueue.async {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            guard let data = try? encoder.encode(snapshot) else { return }
+            try? FileManager.default.createDirectory(
+                at: targetURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try? data.write(to: targetURL, options: .atomic)
+        }
     }
 }

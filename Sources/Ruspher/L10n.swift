@@ -25,13 +25,26 @@ enum L10n {
         case en
     }
 
-    static var overrideLanguage: AppLanguage = {
+    private static var _overrideLanguage: AppLanguage = {
         if let raw = UserDefaults.standard.string(forKey: "appLanguage"),
            let parsed = AppLanguage(rawValue: raw) {
             return parsed
         }
         return .system
     }()
+
+    static var overrideLanguage: AppLanguage {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _overrideLanguage
+        }
+        set {
+            lock.lock()
+            _overrideLanguage = newValue
+            lock.unlock()
+        }
+    }
 
     static var resolvedLanguage: ResolvedLanguage {
         switch overrideLanguage {
@@ -95,13 +108,21 @@ enum L10n {
             return cached
         }
         let relative = "Resources/\(lang.rawValue).lproj/Localizable.strings"
-        let url = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let repoURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
             .appendingPathComponent(relative)
-        guard let dict = NSDictionary(contentsOf: url) as? [String: String] else {
-            return nil
+        let cwdURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent(relative)
+
+        for url in [repoURL, cwdURL] {
+            if let dict = NSDictionary(contentsOf: url) as? [String: String] {
+                devCache[lang] = dict
+                return dict
+            }
         }
-        devCache[lang] = dict
-        return dict
+        return nil
     }
 
     // MARK: - Formatting helpers

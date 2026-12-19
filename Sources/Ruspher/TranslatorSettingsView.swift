@@ -255,13 +255,30 @@ struct TranslatorSettingsView: View {
 
                 Divider().padding(.leading, 14)
 
-                HStack(spacing: 10) {
-                    Text("API key")
-                        .font(.system(size: 13))
-                        .frame(width: 72, alignment: .leading)
-                    SecureField(L10n.tr("translator.ollama.api_key_placeholder"), text: $state.translatorAPIKey)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12))
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        Text("API key")
+                            .font(.system(size: 13))
+                            .frame(width: 72, alignment: .leading)
+                        SecureField(L10n.tr("translator.ollama.api_key_placeholder"), text: $state.translatorAPIKey)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12))
+                    }
+                    if TranslatorService.isInsecureRemoteEndpoint(
+                        endpoint: state.translatorEndpoint,
+                        apiKey: state.translatorAPIKey
+                    ) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.orange)
+                            Text(L10n.tr("translator.ollama.insecure_http_warning"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.leading, 82)
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)

@@ -152,34 +152,53 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
         downloadingModelID != nil
     }
 
-    private(set) var customModels: [ModelPreset] = [] {
-        didSet { persistCustomModels() }
+    private var _customModels: [ModelPreset] = []
+    private var _activeModelID: String = ModelPreset.builtIn[0].id
+
+    var customModels: [ModelPreset] {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return _customModels
     }
 
     var activeModelID: String {
-        didSet {
-            defaults.set(activeModelID, forKey: Keys.activeModelID)
+        get {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return _activeModelID
+        }
+        set {
+            stateLock.lock()
+            _activeModelID = newValue
+            stateLock.unlock()
+            defaults.set(newValue, forKey: Keys.activeModelID)
         }
     }
 
     var allModels: [ModelPreset] {
-        ModelPreset.builtIn + customModels
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return ModelPreset.builtIn + _customModels
     }
 
     var activeModel: ModelPreset {
-        allModels.first(where: { $0.id == activeModelID }) ?? ModelPreset.builtIn[0]
+        stateLock.lock()
+        let models = ModelPreset.builtIn + _customModels
+        let id = _activeModelID
+        stateLock.unlock()
+        return models.first(where: { $0.id == id }) ?? ModelPreset.builtIn[0]
     }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if let data = defaults.data(forKey: Keys.customModels),
            let decoded = try? JSONDecoder().decode([ModelPreset].self, from: data) {
-            self.customModels = decoded
+            self._customModels = decoded
         }
 
         let storedID = defaults.string(forKey: Keys.activeModelID) ?? ModelPreset.builtIn[0].id
-        let knownIDs = Set((ModelPreset.builtIn + customModels).map(\.id))
-        self.activeModelID = knownIDs.contains(storedID) ? storedID : ModelPreset.builtIn[0].id
+        let knownIDs = Set((ModelPreset.builtIn + _customModels).map(\.id))
+        self._activeModelID = knownIDs.contains(storedID) ? storedID : ModelPreset.builtIn[0].id
 
         super.init()
         let configuration = URLSessionConfiguration.default
@@ -244,18 +263,21 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
 
         try? FileManager.default.createDirectory(at: modelsDirectory, withIntermediateDirectories: true)
 
-        let task = session.downloadTask(with: remoteURL)
-        task.taskDescription = target.id
-        self.task = task
-        task.resume()
+        let downloadTask = session.downloadTask(with: remoteURL)
+        downloadTask.taskDescription = target.id
+        stateLock.lock()
+        self.task = downloadTask
+        stateLock.unlock()
+        downloadTask.resume()
     }
 
     func cancel() {
-        task?.cancel()
-        task = nil
         stateLock.lock()
+        let activeTask = task
+        task = nil
         _downloadingModelID = nil
         stateLock.unlock()
+        activeTask?.cancel()
     }
 
     // MARK: - Custom models & management
@@ -300,7 +322,7 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
             remoteURLString: trimmedURL,
             isCustom: true
         )
-        customModels.append(preset)
+        appendCustomModel(preset)
         return preset
     }
 
@@ -374,7 +396,7 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
             remoteURLString: nil,
             isCustom: true
         )
-        customModels.append(preset)
+        appendCustomModel(preset)
         return preset
     }
 
@@ -382,15 +404,31 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
         let fileURL = url(for: model)
         try? FileManager.default.removeItem(at: fileURL)
         if model.isCustom {
-            customModels.removeAll { $0.id == model.id }
-            if activeModelID == model.id {
-                activeModelID = ModelPreset.builtIn[0].id
+            stateLock.lock()
+            _customModels.removeAll { $0.id == model.id }
+            let snapshot = _customModels
+            let shouldResetActive = (_activeModelID == model.id)
+            if shouldResetActive {
+                _activeModelID = ModelPreset.builtIn[0].id
+            }
+            stateLock.unlock()
+            persistCustomModels(snapshot)
+            if shouldResetActive {
+                defaults.set(ModelPreset.builtIn[0].id, forKey: Keys.activeModelID)
             }
         }
     }
 
-    private func persistCustomModels() {
-        if let data = try? JSONEncoder().encode(customModels) {
+    private func appendCustomModel(_ preset: ModelPreset) {
+        stateLock.lock()
+        _customModels.append(preset)
+        let snapshot = _customModels
+        stateLock.unlock()
+        persistCustomModels(snapshot)
+    }
+
+    private func persistCustomModels(_ models: [ModelPreset]) {
+        if let data = try? JSONEncoder().encode(models) {
             defaults.set(data, forKey: Keys.customModels)
         }
     }
@@ -452,6 +490,7 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
 
     private func finishDownload(modelID: String, result: Result<URL, Error>) {
         stateLock.lock()
+        task = nil
         _downloadingModelID = nil
         stateLock.unlock()
 
