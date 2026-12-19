@@ -9,9 +9,64 @@ import Carbon.HIToolbox
 /// ignore the change. The AX paths therefore verify the field value and only
 /// report success when the value actually changed.
 enum TextInserter {
+    private enum InsertStrategy: String, Codable {
+        case selectedText
+        case value
+        case clipboard
+    }
+
+    private struct CachedStrategy: Codable {
+        var strategy: InsertStrategy
+        var updatedAt: Date
+    }
+
+    private static let strategyDefaultsKey = "insertStrategyCache"
+    private static let clipboardHintTTL: TimeInterval = 24 * 60 * 60
+    private static let cacheLock = NSLock()
+    private static var strategyCache: [String: CachedStrategy] = {
+        guard let data = UserDefaults.standard.data(forKey: strategyDefaultsKey),
+              let decoded = try? JSONDecoder().decode([String: CachedStrategy].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }()
+
     private static var lastInsertAt: Date?
     private static var lastInsertPID: pid_t?
     private static var lastInsertChar: Character?
+
+    private static func cachedStrategy(for key: String?) -> InsertStrategy? {
+        guard let key else { return nil }
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        guard let entry = strategyCache[key] else { return nil }
+        if entry.strategy == .clipboard, Date().timeIntervalSince(entry.updatedAt) > clipboardHintTTL {
+            strategyCache.removeValue(forKey: key)
+            persistStrategyCacheLocked()
+            return nil
+        }
+        return entry.strategy
+    }
+
+    private static func saveStrategy(_ strategy: InsertStrategy, for key: String?) {
+        guard let key else { return }
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        let existing = strategyCache[key]
+        if existing?.strategy == strategy,
+           let updatedAt = existing?.updatedAt,
+           Date().timeIntervalSince(updatedAt) < 3600 {
+            return
+        }
+        strategyCache[key] = CachedStrategy(strategy: strategy, updatedAt: Date())
+        persistStrategyCacheLocked()
+    }
+
+    private static func persistStrategyCacheLocked() {
+        if let data = try? JSONEncoder().encode(strategyCache) {
+            UserDefaults.standard.set(data, forKey: strategyDefaultsKey)
+        }
+    }
 
     @discardableResult
     static func insert(
@@ -61,6 +116,9 @@ enum TextInserter {
         )
         if pasted {
             recordInsertion(clipboardText, pid: frontPID)
+            if axOutcome.shouldCacheClipboard {
+                saveStrategy(.clipboard, for: axOutcome.cacheKey)
+            }
         }
         return pasted
     }
@@ -165,6 +223,8 @@ enum TextInserter {
         let inspectedContext: Bool
         var element: AXUIElement? = nil
         var valueBefore: String? = nil
+        var cacheKey: String? = nil
+        var shouldCacheClipboard: Bool = false
     }
 
     /// Chromium/Electron/web apps accept AX writes and apply them asynchronously
@@ -249,8 +309,11 @@ enum TextInserter {
         AXUIElementSetMessagingTimeout(element, 0.8)
 
         let role = stringAttribute(element, kAXRoleAttribute as CFString) ?? "?"
-        let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
-        Log.write("insert target: app=\(app) role=\(role)")
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        let app = frontApp?.localizedName ?? "?"
+        let cacheKey = frontApp?.bundleIdentifier.map { "\($0)::\(role)" }
+        let hint = cachedStrategy(for: cacheKey)
+        Log.write("insert target: app=\(app) role=\(role)\(hint.map { " hint=\($0.rawValue)" } ?? "")")
 
         // Do not write into a focused window/group/list item. Clipboard paste is
         // both safer and more likely to work there.
@@ -285,115 +348,127 @@ enum TextInserter {
             inspectedContext = true
         }
 
-        // Only touch AXSelectedText when the app admits it is settable. Some apps
-        // (e.g. Qt/Telegram) report success for the write but silently ignore it,
-        // so verify AXValue changed (polling briefly for async web/Electron apps).
-        if isSettable(element, kAXSelectedTextAttribute as CFString) {
-            if AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, payload as CFString) == .success {
-                if let valueBefore {
-                    if selectedBefore == payload {
-                        Log.write("insert: ax selectedText (replaced identical selection)")
-                        return AXInsertOutcome(inserted: true, text: payload, inspectedContext: inspectedContext)
-                    }
-                    let check = waitForValueChange(element: element, from: valueBefore)
-                    if check.changed {
-                        let suffix = check.elapsedMs > 0 ? " (async \(check.elapsedMs)ms)" : ""
-                        Log.write("insert: ax selectedText\(suffix)")
-                        return AXInsertOutcome(inserted: true, text: payload, inspectedContext: inspectedContext)
-                    }
-                    if check.valueAfter != nil {
-                        Log.write("insert: ax selectedText ignored (value unchanged after \(check.elapsedMs)ms)")
-                    } else {
-                        Log.write("insert: ax selectedText unverifiable (AXValue disappeared)")
-                    }
-                } else {
-                    Log.write("insert: ax selectedText unverifiable (no AXValue)")
-                }
-            } else {
+        if hint == .clipboard {
+            Log.write("insert: skipping AX (cached clipboard strategy)")
+            return AXInsertOutcome(
+                inserted: false,
+                text: payload,
+                inspectedContext: inspectedContext,
+                cacheKey: cacheKey,
+                shouldCacheClipboard: true
+            )
+        }
+
+        func trySelectedText() -> AXInsertOutcome? {
+            guard isSettable(element, kAXSelectedTextAttribute as CFString) else {
+                Log.write("insert: ax selectedText not settable")
+                return nil
+            }
+            guard AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, payload as CFString) == .success else {
                 Log.write("insert: ax selectedText failed")
+                return nil
             }
-        } else {
-            Log.write("insert: ax selectedText not settable")
-        }
-
-        // Re-check before falling back to AXValue: if the async AXSelectedText
-        // write landed just after our wait, abort to avoid a duplicate insert.
-        if let valueBefore,
-           let valueNow = stringAttribute(element, kAXValueAttribute as CFString),
-           valueNow != valueBefore {
-            Log.write("insert: ax selectedText applied late; skipping ax value")
-            return AXInsertOutcome(inserted: true, text: payload, inspectedContext: inspectedContext)
-        }
-
-        // Fallback: splice into the whole value at the current selection.
-        guard isSettable(element, kAXValueAttribute as CFString),
-              let current = valueBefore,
-              let selection = resolvedSelection else {
-            Log.write("insert: ax value unavailable")
-            return AXInsertOutcome(
-                inserted: false,
-                text: payload,
-                inspectedContext: inspectedContext,
-                element: element,
-                valueBefore: valueBefore
-            )
-        }
-
-        let ns = current as NSString
-        guard selection.location >= 0,
-              selection.location + selection.length <= ns.length else {
-            return AXInsertOutcome(
-                inserted: false,
-                text: payload,
-                inspectedContext: inspectedContext,
-                element: element,
-                valueBefore: valueBefore
-            )
-        }
-
-        let updated = ns.replacingCharacters(in: selection, with: payload)
-        guard AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, updated as CFString) == .success else {
-            Log.write("insert: ax value failed")
-            return AXInsertOutcome(
-                inserted: false,
-                text: payload,
-                inspectedContext: inspectedContext,
-                element: element,
-                valueBefore: valueBefore
-            )
-        }
-
-        // Only treat AXValue as ignored if the field did not change at all even
-        // after a short async window; web/Electron editors both normalize
-        // whitespace and apply AX mutations asynchronously.
-        if updated != current {
-            let check = waitForValueChange(element: element, from: current)
-            if !check.changed, check.valueAfter == current {
-                Log.write("insert: ax value ignored (value unchanged after \(check.elapsedMs)ms)")
-                return AXInsertOutcome(
-                    inserted: false,
-                    text: payload,
-                    inspectedContext: inspectedContext,
-                    element: element,
-                    valueBefore: valueBefore
-                )
+            guard let valueBefore else {
+                Log.write("insert: ax selectedText unverifiable (no AXValue)")
+                return nil
             }
-            if check.elapsedMs > 0 {
-                Log.write("insert: ax value (async \(check.elapsedMs)ms)")
+            if selectedBefore == payload {
+                Log.write("insert: ax selectedText (replaced identical selection)")
+                saveStrategy(.selectedText, for: cacheKey)
+                return AXInsertOutcome(inserted: true, text: payload, inspectedContext: inspectedContext)
+            }
+            let check = waitForValueChange(element: element, from: valueBefore)
+            if check.changed {
+                let suffix = check.elapsedMs > 0 ? " (async \(check.elapsedMs)ms)" : ""
+                Log.write("insert: ax selectedText\(suffix)")
+                saveStrategy(.selectedText, for: cacheKey)
+                return AXInsertOutcome(inserted: true, text: payload, inspectedContext: inspectedContext)
+            }
+            if check.valueAfter != nil {
+                Log.write("insert: ax selectedText ignored (value unchanged after \(check.elapsedMs)ms)")
+            } else {
+                Log.write("insert: ax selectedText unverifiable (AXValue disappeared)")
+            }
+            return nil
+        }
+
+        func tryValue() -> AXInsertOutcome? {
+            guard isSettable(element, kAXValueAttribute as CFString),
+                  let current = valueBefore,
+                  let selection = resolvedSelection else {
+                Log.write("insert: ax value unavailable")
+                return nil
+            }
+
+            let ns = current as NSString
+            guard selection.location >= 0,
+                  selection.location + selection.length <= ns.length else {
+                return nil
+            }
+
+            let updated = ns.replacingCharacters(in: selection, with: payload)
+            guard AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, updated as CFString) == .success else {
+                Log.write("insert: ax value failed")
+                return nil
+            }
+
+            // Only treat AXValue as ignored if the field did not change at all even
+            // after a short async window; web/Electron editors both normalize
+            // whitespace and apply AX mutations asynchronously.
+            if updated != current {
+                let check = waitForValueChange(element: element, from: current)
+                if !check.changed, check.valueAfter == current {
+                    Log.write("insert: ax value ignored (value unchanged after \(check.elapsedMs)ms)")
+                    return nil
+                }
                 var caret = CFRange(location: selection.location + (payload as NSString).length, length: 0)
                 if let axRange = AXValueCreate(.cfRange, &caret) {
                     AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, axRange)
                 }
+                let suffix = check.elapsedMs > 0 ? " (async \(check.elapsedMs)ms)" : ""
+                Log.write("insert: ax value\(suffix)")
+                saveStrategy(.value, for: cacheKey)
                 return AXInsertOutcome(inserted: true, text: payload, inspectedContext: inspectedContext)
             }
+
+            var caret = CFRange(location: selection.location + (payload as NSString).length, length: 0)
+            if let axRange = AXValueCreate(.cfRange, &caret) {
+                AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, axRange)
+            }
+            Log.write("insert: ax value")
+            saveStrategy(.value, for: cacheKey)
+            return AXInsertOutcome(inserted: true, text: payload, inspectedContext: inspectedContext)
         }
 
-        var caret = CFRange(location: selection.location + (payload as NSString).length, length: 0)
-        if let axRange = AXValueCreate(.cfRange, &caret) {
-            AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, axRange)
+        if hint == .value {
+            // Skip AXSelectedText on apps where only AXValue works (saves ~125ms).
+            if let outcome = tryValue() { return outcome }
+            if let outcome = trySelectedText() { return outcome }
+        } else {
+            if let outcome = trySelectedText() { return outcome }
+
+            // Re-check before falling back to AXValue: if the async AXSelectedText
+            // write landed just after our wait, abort to avoid a duplicate insert.
+            if let valueBefore,
+               let valueNow = stringAttribute(element, kAXValueAttribute as CFString),
+               valueNow != valueBefore {
+                Log.write("insert: ax selectedText applied late; skipping ax value")
+                saveStrategy(.selectedText, for: cacheKey)
+                return AXInsertOutcome(inserted: true, text: payload, inspectedContext: inspectedContext)
+            }
+
+            if let outcome = tryValue() { return outcome }
         }
-        Log.write("insert: ax value")
-        return AXInsertOutcome(inserted: true, text: payload, inspectedContext: inspectedContext)
+
+        return AXInsertOutcome(
+            inserted: false,
+            text: payload,
+            inspectedContext: inspectedContext,
+            element: element,
+            valueBefore: valueBefore,
+            cacheKey: cacheKey,
+            shouldCacheClipboard: true
+        )
     }
 
     // MARK: - Clipboard paste

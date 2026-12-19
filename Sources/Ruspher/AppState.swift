@@ -66,6 +66,7 @@ final class AppState: ObservableObject {
     @Published var hoveredStatsDayID: Date?
     @Published var customModelName: String = ""
     @Published var customModelURL: String = ""
+    @Published var availableUpdate: AppUpdateInfo?
 
     var activeModel: ModelPreset {
         models.first(where: { $0.id == activeModelID }) ?? ModelPreset.builtIn[0]

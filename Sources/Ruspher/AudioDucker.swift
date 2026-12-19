@@ -12,8 +12,28 @@ final class AudioDucker {
     }
 
     private var saved: SavedState?
+    private let queue = DispatchQueue(label: "dev.ruspher.ducker", qos: .userInteractive)
 
     func duck() {
+        queue.async { [weak self] in
+            self?.performDuck()
+        }
+    }
+
+    func restore() {
+        queue.async { [weak self] in
+            self?.performRestore()
+        }
+    }
+
+    /// Blocks briefly so volume is restored before `_exit(0)`.
+    func restoreSync() {
+        queue.sync {
+            performRestore()
+        }
+    }
+
+    private func performDuck() {
         guard saved == nil else { return }
         guard let deviceID = defaultOutputDevice() else { return }
         guard !isMuted(deviceID) else { return }
@@ -30,7 +50,7 @@ final class AudioDucker {
         Log.write(String(format: "audio duck: %.2f -> %.2f", current, target))
     }
 
-    func restore() {
+    private func performRestore() {
         guard let state = saved else { return }
         saved = nil
 

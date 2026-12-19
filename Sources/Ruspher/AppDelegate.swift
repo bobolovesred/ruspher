@@ -12,10 +12,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let overlay = OverlayController()
     private let hotkey = HotkeyMonitor()
     private let globalHotkey = GlobalHotkey()
+    private lazy var quickHistory = QuickHistoryController(history: history)
 
     private var statusItem: NSStatusItem?
+    private var updateMenuItem: NSMenuItem?
+    private var updateSeparatorItem: NSMenuItem?
     private var modelStatusItem: NSMenuItem?
     private var modelSubmenu: NSMenu?
+    private var pasteLastItem: NSMenuItem?
     private var copyLastItem: NSMenuItem?
     private var settingsWindow: NSWindow?
     private var onboardingWindow: NSWindow?
@@ -47,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         setupStatusItem()
+        setupQuickHistory()
         setupHotkey()
         setupRecorder()
         requestPermissions()
@@ -54,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         prepareModel()
         presentStartupWindow()
         handlePreviewIfNeeded()
+        scheduleUpdateCheck()
     }
 
     private var isPreviewing: Bool {
@@ -102,11 +108,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let menu = NSMenu()
 
+        let updateItem = NSMenuItem(title: "Доступно обновление…", action: #selector(openUpdatePage), keyEquivalent: "")
+        updateItem.image = menuSymbol("arrow.down.circle.fill")
+        updateItem.target = self
+        updateItem.isHidden = true
+        menu.addItem(updateItem)
+        updateMenuItem = updateItem
+
+        let updateSep = NSMenuItem.separator()
+        updateSep.isHidden = true
+        menu.addItem(updateSep)
+        updateSeparatorItem = updateSep
+
         let dictate = NSMenuItem(title: "Диктовать", action: #selector(toggleDictation), keyEquivalent: " ")
         dictate.keyEquivalentModifierMask = [.control, .option]
         dictate.image = menuSymbol("mic.fill")
         dictate.target = self
         menu.addItem(dictate)
+
+        let pasteLast = NSMenuItem(title: "Вставить последнюю диктовку", action: #selector(pasteLastTranscript), keyEquivalent: "v")
+        pasteLast.keyEquivalentModifierMask = [.control, .option]
+        pasteLast.image = menuSymbol("text.insert")
+        pasteLast.target = self
+        pasteLast.isEnabled = false
+        menu.addItem(pasteLast)
+        pasteLastItem = pasteLast
+
+        let quickHistoryItem = NSMenuItem(title: "Быстрая история…", action: #selector(toggleQuickHistory), keyEquivalent: "h")
+        quickHistoryItem.keyEquivalentModifierMask = [.control, .option]
+        quickHistoryItem.image = menuSymbol("bolt.fill")
+        quickHistoryItem.target = self
+        menu.addItem(quickHistoryItem)
 
         menu.addItem(.separator())
 
@@ -196,6 +228,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotkey.onHandsFreeLock = { [weak self] in
             guard let self, self.phase == .recording else { return }
             Log.write("hotkey hands-free lock")
+            self.overlay.model.handsFree = true
+            self.overlay.model.recordingStartedAt = self.recordingStartedAt ?? Date()
             self.haptic(.levelChange)
         }
         hotkey.onCancel = { [weak self] in
@@ -209,7 +243,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Log.write("global hotkey ⌃⌥Space")
             self?.toggleDictation()
         }
+        globalHotkey.setHandler(id: GlobalHotkey.pasteLastID) { [weak self] in
+            Log.write("global hotkey ⌃⌥V")
+            self?.pasteLastTranscript()
+        }
+        globalHotkey.setHandler(id: GlobalHotkey.quickHistoryID) { [weak self] in
+            Log.write("global hotkey ⌃⌥H")
+            self?.toggleQuickHistory()
+        }
         globalHotkey.register()
+    }
+
+    private func setupQuickHistory() {
+        quickHistory.onInsert = { [weak self] text in
+            guard let self else { return }
+            self.insertTextOrCopy(text)
+        }
+        quickHistory.onCopy = { [weak self] text in
+            TextInserter.copyToClipboard(text)
+            self?.overlay.message("Скопировано", autoHide: 1.2)
+        }
+    }
+
+    private func scheduleUpdateCheck() {
+        guard !isPreviewing else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
+            UpdateChecker.checkIfNeeded { info in
+                guard let self, let info else { return }
+                self.state.availableUpdate = info
+                self.updateMenuItem?.title = "Доступно обновление v\(info.version)…"
+                self.updateMenuItem?.isHidden = false
+                self.updateSeparatorItem?.isHidden = false
+            }
+        }
     }
 
     private func setupRecorder() {
@@ -230,6 +296,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.silenceHintWork?.cancel()
             self.silenceHintWork = nil
             self.overlay.model.micSilentWarning = false
+            self.overlay.model.handsFree = false
+            self.overlay.model.recordingStartedAt = nil
             self.ducker.restore()
             self.hotkey.resetLock()
             self.phase = .idle
@@ -491,7 +559,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             ? "\(active.name) · готова"
             : state.statusText
         modelStatusItem?.image = menuSymbol(state.modelReady ? "checkmark.circle" : "cpu")
-        copyLastItem?.isEnabled = !lastTranscript.isEmpty
+        copyLastItem?.isEnabled = !lastTranscript.isEmpty || !history.entries.isEmpty
+        pasteLastItem?.isEnabled = !lastTranscript.isEmpty || !history.entries.isEmpty
 
         guard let submenu = modelSubmenu else { return }
         submenu.removeAllItems()
@@ -528,9 +597,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    @objc private func openUpdatePage() {
+        guard let url = state.availableUpdate?.releaseURL else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc private func toggleQuickHistory() {
+        guard phase == .idle else { return }
+        quickHistory.toggle()
+    }
+
+    @objc private func pasteLastTranscript() {
+        guard phase == .idle else { return }
+        let text = !lastTranscript.isEmpty ? lastTranscript : (history.entries.first?.text ?? "")
+        guard !text.isEmpty else {
+            overlay.message("История пуста", autoHide: 1.4)
+            return
+        }
+        insertTextOrCopy(text)
+    }
+
+    private func insertTextOrCopy(_ text: String) {
+        let inserted = TextInserter.insert(
+            text,
+            autoSpace: state.autoSpace,
+            smartCase: state.smartCase,
+            protectedTerms: state.protectedCapitalizedTerms
+        )
+        Log.write("manual insert=\(inserted) axTrusted=\(TextInserter.isAccessibilityTrusted())")
+        if inserted {
+            overlay.message("Вставлено", autoHide: 1.0)
+        } else {
+            TextInserter.copyToClipboard(text)
+            overlay.message("Текст в буфере", autoHide: 2.2)
+        }
+    }
+
     @objc private func copyLastTranscript() {
-        guard !lastTranscript.isEmpty else { return }
-        TextInserter.copyToClipboard(lastTranscript)
+        let text = !lastTranscript.isEmpty ? lastTranscript : (history.entries.first?.text ?? "")
+        guard !text.isEmpty else { return }
+        TextInserter.copyToClipboard(text)
         overlay.message("Скопировано", autoHide: 1.2)
     }
 
@@ -571,9 +677,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         Log.write("begin recording")
+        if quickHistory.isVisible {
+            quickHistory.hide(restoreFocus: false)
+        }
         phase = .recording
         recordingAppName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "—"
-        recordingStartedAt = Date()
+        let startedAt = Date()
+        recordingStartedAt = startedAt
         hitRecordingLimit = false
 
         haptic(.alignment)
@@ -581,15 +691,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         overlay.model.accentHex = state.activeModel.accentHex
         overlay.model.micSilentWarning = false
+        overlay.model.handsFree = false
+        overlay.model.recordingStartedAt = startedAt
         heardVoiceInRecording = false
         overlay.show(.recording, anchor: CaretLocator.caretRect())
-        recorder.start(preferredDeviceUID: state.inputDeviceUID)
-        if recorder.isRecording {
-            if state.duckAudio { ducker.duck() }
-            scheduleRecordingLimit()
-            scheduleSilenceHint()
-        } else {
-            hotkey.resetLock()
+
+        let shouldDuck = state.duckAudio
+        recorder.start(preferredDeviceUID: state.inputDeviceUID) { [weak self] started in
+            guard let self else { return }
+            if started, self.phase == .recording {
+                if shouldDuck { self.ducker.duck() }
+                self.scheduleRecordingLimit()
+                self.scheduleSilenceHint()
+            } else if !started {
+                self.hotkey.resetLock()
+            }
         }
     }
 
@@ -627,76 +743,80 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         silenceHintWork?.cancel()
         silenceHintWork = nil
         overlay.model.micSilentWarning = false
+        overlay.model.handsFree = false
+        overlay.model.recordingStartedAt = nil
         hotkey.resetLock()
         ducker.restore()
 
-        let capture = recorder.stopRaw()
         let duration = Date().timeIntervalSince(recordingStartedAt ?? Date())
-        Log.write("stop recording rawSamples=\(capture.samples.count) rate=\(Int(capture.sampleRate)) duration=\(String(format: "%.1f", duration))")
-
-        // Ignore brief taps (< 250 ms), including the first tap of a double-tap.
-        guard capture.durationSeconds > 0.25 else {
-            phase = .idle
-            overlay.hide()
-            return
-        }
-
-        haptic(.generic)
-        if state.playSound { NSSound(named: "Tink")?.play() }
-        overlay.show(.transcribing)
-
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let samples = AudioRecorder.resampleTo16kHz(capture)
+        recorder.stopRaw { [weak self] capture in
             guard let self else { return }
-            guard samples.count > 1_600 else {
-                DispatchQueue.main.async {
-                    self.phase = .idle
-                    self.overlay.hide()
-                }
+            Log.write("stop recording rawSamples=\(capture.samples.count) rate=\(Int(capture.sampleRate)) duration=\(String(format: "%.1f", duration))")
+
+            // Ignore brief taps (< 250 ms), including the first tap of a double-tap.
+            guard capture.durationSeconds > 0.25 else {
+                self.phase = .idle
+                self.overlay.hide()
                 return
             }
 
-            self.engine.transcribe(samples) { [weak self] result in
+            self.haptic(.generic)
+            if self.state.playSound { NSSound(named: "Tink")?.play() }
+            self.overlay.show(.transcribing)
+
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let samples = AudioRecorder.resampleTo16kHz(capture)
                 guard let self else { return }
-                switch result {
-                case .success(let text):
-                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !trimmed.isEmpty else {
+                guard samples.count > 1_600 else {
+                    DispatchQueue.main.async {
                         self.phase = .idle
-                        self.overlay.message("Тишина", autoHide: 1.4)
-                        return
-                    }
-                    let final = self.state.applyReplacements(to: trimmed)
-                    Log.write("transcribed chars=\(final.count)")
-                    self.lastTranscript = final
-                    self.history.add(text: final, appName: self.recordingAppName, duration: duration)
-                    self.refreshMenu()
-
-                    let inserted = TextInserter.insert(
-                        final,
-                        autoSpace: self.state.autoSpace,
-                        smartCase: self.state.smartCase,
-                        protectedTerms: self.state.protectedCapitalizedTerms
-                    )
-                    Log.write("inserted=\(inserted) axTrusted=\(TextInserter.isAccessibilityTrusted())")
-                    if !inserted {
-                        TextInserter.copyToClipboard(final)
-                        self.overlay.message("Текст в буфере", autoHide: 2.5)
-                        self.phase = .idle
-                        return
-                    }
-
-                    self.phase = .idle
-                    if self.hitRecordingLimit {
-                        let minutes = Int(AudioRecorder.maxRecordingSeconds / 60)
-                        self.overlay.message("Лимит записи \(minutes) мин", autoHide: 2.5)
-                    } else {
                         self.overlay.hide()
                     }
-                case .failure(let error):
-                    print("Ruspher: transcription failed: \(error)")
-                    self.phase = .idle
-                    self.overlay.message("Ошибка", autoHide: 2.2)
+                    return
+                }
+
+                self.engine.transcribe(samples) { [weak self] result in
+                    guard let self else { return }
+                    switch result {
+                    case .success(let text):
+                        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else {
+                            self.phase = .idle
+                            self.overlay.message("Тишина", autoHide: 1.4)
+                            return
+                        }
+                        let final = self.state.applyReplacements(to: trimmed)
+                        Log.write("transcribed chars=\(final.count)")
+                        self.lastTranscript = final
+                        self.history.add(text: final, appName: self.recordingAppName, duration: duration)
+                        self.refreshMenu()
+
+                        let inserted = TextInserter.insert(
+                            final,
+                            autoSpace: self.state.autoSpace,
+                            smartCase: self.state.smartCase,
+                            protectedTerms: self.state.protectedCapitalizedTerms
+                        )
+                        Log.write("inserted=\(inserted) axTrusted=\(TextInserter.isAccessibilityTrusted())")
+                        if !inserted {
+                            TextInserter.copyToClipboard(final)
+                            self.overlay.message("Текст в буфере", autoHide: 2.5)
+                            self.phase = .idle
+                            return
+                        }
+
+                        self.phase = .idle
+                        if self.hitRecordingLimit {
+                            let minutes = Int(AudioRecorder.maxRecordingSeconds / 60)
+                            self.overlay.message("Лимит записи \(minutes) мин", autoHide: 2.5)
+                        } else {
+                            self.overlay.hide()
+                        }
+                    case .failure(let error):
+                        print("Ruspher: transcription failed: \(error)")
+                        self.phase = .idle
+                        self.overlay.message("Ошибка", autoHide: 2.2)
+                    }
                 }
             }
         }
@@ -710,6 +830,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         silenceHintWork?.cancel()
         silenceHintWork = nil
         overlay.model.micSilentWarning = false
+        overlay.model.handsFree = false
+        overlay.model.recordingStartedAt = nil
         hitRecordingLimit = false
         hotkey.resetLock()
         ducker.restore()
@@ -746,11 +868,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        ducker.restore()
+        ducker.restoreSync()
     }
 
     @objc private func quit() {
-        ducker.restore()
+        ducker.restoreSync()
         // ggml's Metal teardown asserts in static destructors; exit directly.
         Log.flush()
         fflush(stdout)

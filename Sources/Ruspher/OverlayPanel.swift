@@ -14,6 +14,8 @@ final class OverlayModel: ObservableObject {
     @Published var message: String = ""
     @Published var accentHex: UInt32 = 0x9675FF
     @Published var micSilentWarning: Bool = false
+    @Published var handsFree: Bool = false
+    @Published var recordingStartedAt: Date?
 
     func pushLevel(_ level: Float) {
         levels.removeFirst()
@@ -215,6 +217,10 @@ struct PillView: View {
                 silencePill
                     .offset(y: OverlayController.pillSize.height / 2 + 12)
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
+            } else if model.state == .recording && model.handsFree, let startedAt = model.recordingStartedAt {
+                handsFreeTimerPill(startedAt: startedAt)
+                    .offset(y: OverlayController.pillSize.height / 2 + 12)
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
             }
 
             if model.state == .message {
@@ -224,6 +230,7 @@ struct PillView: View {
         }
         .frame(width: OverlayController.panelSize.width, height: OverlayController.panelSize.height)
         .animation(.easeOut(duration: 0.20), value: model.micSilentWarning)
+        .animation(.easeOut(duration: 0.20), value: model.handsFree)
     }
 
     private var orbLens: some View {
@@ -306,6 +313,40 @@ struct PillView: View {
         .animation(.interactiveSpring(response: 0.12, dampingFraction: 0.70), value: level)
         .shadow(color: .black.opacity(0.36), radius: 14, x: 0, y: 6)
         .shadow(color: .black.opacity(0.18), radius: 3, x: 0, y: 1)
+    }
+
+    private func handsFreeTimerPill(startedAt: Date) -> some View {
+        TimelineView(.periodic(from: startedAt, by: 1.0)) { context in
+            let elapsed = max(0, Int(context.date.timeIntervalSince(startedAt)))
+            let minutes = elapsed / 60
+            let seconds = elapsed % 60
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(accentColor)
+                    .frame(width: 6, height: 6)
+                Text(String(format: "%d:%02d", minutes, seconds))
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .monospacedDigit()
+            }
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .fill(Color(red: 0.06, green: 0.06, blue: 0.09).opacity(0.80))
+                    )
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(accentColor.opacity(0.45), lineWidth: 0.8)
+            )
+            .shadow(color: .black.opacity(0.28), radius: 8, x: 0, y: 3)
+        }
     }
 
     private var silencePill: some View {

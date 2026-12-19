@@ -1,25 +1,82 @@
 import Carbon.HIToolbox
 import AppKit
 
-/// Reliable system-wide hotkey (Carbon RegisterEventHotKey). Works without
-/// Input Monitoring; only Accessibility is needed for the insertion side.
+/// Reliable system-wide hotkeys via Carbon `RegisterEventHotKey`.
+/// Works without Input Monitoring; only Accessibility is needed for insertion.
 final class GlobalHotkey {
-    private var hotKeyRef: EventHotKeyRef?
+    struct Binding {
+        let id: UInt32
+        let keyCode: UInt32
+        let modifiers: UInt32
+    }
+
+    static let toggleDictationID: UInt32 = 1
+    static let pasteLastID: UInt32 = 2
+    static let quickHistoryID: UInt32 = 3
+
+    private static let signature: OSType = 0x52535048 // 'RSPH'
+
+    private var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]
     private var eventHandler: EventHandlerRef?
-    var onTrigger: (() -> Void)?
+    private var handlers: [UInt32: () -> Void] = [:]
+
+    /// Legacy single-hotkey hook mapped to `⌃⌥Space` toggle dictation.
+    var onTrigger: (() -> Void)? {
+        get { handlers[Self.toggleDictationID] }
+        set { handlers[Self.toggleDictationID] = newValue }
+    }
+
+    func setHandler(id: UInt32, handler: @escaping () -> Void) {
+        handlers[id] = handler
+    }
 
     func register() {
-        guard hotKeyRef == nil else { return }
+        ensureHandlerInstalled()
+        register(Binding(
+            id: Self.toggleDictationID,
+            keyCode: UInt32(kVK_Space),
+            modifiers: UInt32(controlKey | optionKey)
+        ))
+        register(Binding(
+            id: Self.pasteLastID,
+            keyCode: UInt32(kVK_ANSI_V),
+            modifiers: UInt32(controlKey | optionKey)
+        ))
+        register(Binding(
+            id: Self.quickHistoryID,
+            keyCode: UInt32(kVK_ANSI_H),
+            modifiers: UInt32(controlKey | optionKey)
+        ))
+    }
+
+    private func ensureHandlerInstalled() {
+        guard eventHandler == nil else { return }
 
         var eventType = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
             eventKind: UInt32(kEventHotKeyPressed)
         )
 
-        let callback: EventHandlerUPP = { _, _, userData -> OSStatus in
-            guard let userData else { return noErr }
+        let callback: EventHandlerUPP = { _, event, userData -> OSStatus in
+            guard let userData, let event else { return noErr }
+            var hotKeyID = EventHotKeyID()
+            let status = GetEventParameter(
+                event,
+                EventParamName(kEventParamDirectObject),
+                EventParamType(typeEventHotKeyID),
+                nil,
+                MemoryLayout<EventHotKeyID>.size,
+                nil,
+                &hotKeyID
+            )
+            guard status == noErr, hotKeyID.signature == GlobalHotkey.signature else {
+                return noErr
+            }
             let monitor = Unmanaged<GlobalHotkey>.fromOpaque(userData).takeUnretainedValue()
-            DispatchQueue.main.async { monitor.onTrigger?() }
+            let id = hotKeyID.id
+            DispatchQueue.main.async {
+                monitor.handlers[id]?()
+            }
             return noErr
         }
 
@@ -34,26 +91,32 @@ final class GlobalHotkey {
         if handlerStatus != noErr {
             Log.write("global hotkey handler registration failed: \(handlerStatus)")
         }
+    }
 
-        let hotKeyID = EventHotKeyID(signature: OSType(0x52535048), id: 1) // 'RSPH'
+    private func register(_ binding: Binding) {
+        guard hotKeyRefs[binding.id] == nil else { return }
+        var ref: EventHotKeyRef?
+        let hotKeyID = EventHotKeyID(signature: Self.signature, id: binding.id)
         let status = RegisterEventHotKey(
-            UInt32(kVK_Space),
-            UInt32(controlKey | optionKey),
+            binding.keyCode,
+            binding.modifiers,
             hotKeyID,
             GetApplicationEventTarget(),
             0,
-            &hotKeyRef
+            &ref
         )
-        if status != noErr {
-            Log.write("global hotkey registration failed: \(status)")
+        if status == noErr, let ref {
+            hotKeyRefs[binding.id] = ref
+        } else {
+            Log.write("global hotkey registration failed id=\(binding.id) status=\(status)")
         }
     }
 
     func unregister() {
-        if let hotKeyRef {
-            UnregisterEventHotKey(hotKeyRef)
-            self.hotKeyRef = nil
+        for ref in hotKeyRefs.values {
+            UnregisterEventHotKey(ref)
         }
+        hotKeyRefs.removeAll()
         if let eventHandler {
             RemoveEventHandler(eventHandler)
             self.eventHandler = nil

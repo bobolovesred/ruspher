@@ -18,104 +18,174 @@ final class AudioRecorder {
         }
     }
 
+    private let audioQueue = DispatchQueue(label: "dev.ruspher.audio", qos: .userInteractive)
     private var engine: AVAudioEngine?
     private let lock = NSLock()
     private var rawSamples: [Float] = []
     private var nativeRate: Double = 48_000
     private var maxRawSamples = 0
+    private var activeToken: UUID?
 
     private(set) var isRecording = false
 
     var onLevel: ((Float) -> Void)?
     var onError: ((String) -> Void)?
 
-    func start(preferredDeviceUID: String? = nil) {
-        guard !isRecording else { return }
-
+    func start(preferredDeviceUID: String? = nil, completion: ((Bool) -> Void)? = nil) {
+        let token = UUID()
         lock.lock()
+        guard activeToken == nil else {
+            lock.unlock()
+            completion?(false)
+            return
+        }
+        activeToken = token
         rawSamples.removeAll(keepingCapacity: true)
         lock.unlock()
 
-        // Fresh engine per recording picks up hardware input changes (AirPods, USB mics).
-        let engine = AVAudioEngine()
-        let input = engine.inputNode
-
-        if let uid = preferredDeviceUID, !uid.isEmpty {
-            if var deviceID = AudioInputDevice.deviceID(forUID: uid),
-               let audioUnit = input.audioUnit {
-                let status = AudioUnitSetProperty(
-                    audioUnit,
-                    kAudioOutputUnitProperty_CurrentDevice,
-                    kAudioUnitScope_Global,
-                    0,
-                    &deviceID,
-                    UInt32(MemoryLayout<AudioDeviceID>.size)
-                )
-                if status != noErr {
-                    Log.write("audio: failed to select input device uid=\(uid) status=\(status), falling back to default")
-                }
-            } else {
-                Log.write("audio: preferred input device uid=\(uid) not connected, using default")
-            }
-        }
-
-        let format = input.outputFormat(forBus: 0)
-
-        guard format.sampleRate > 0, format.channelCount > 0 else {
-            onError?("Нет микрофона")
-            return
-        }
-        nativeRate = format.sampleRate
-        maxRawSamples = Int(format.sampleRate * Self.maxRecordingSeconds)
-
-        input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
-            guard let self, let channel = buffer.floatChannelData?[0] else { return }
-            let count = Int(buffer.frameLength)
-            if count == 0 { return }
-
-            let chunk = Array(UnsafeBufferPointer(start: channel, count: count))
+        audioQueue.async { [weak self] in
+            guard let self else { return }
 
             self.lock.lock()
-            let remaining = max(0, self.maxRawSamples - self.rawSamples.count)
-            if remaining > 0 {
-                if chunk.count <= remaining {
-                    self.rawSamples.append(contentsOf: chunk)
+            let stillActive = (self.activeToken == token)
+            self.lock.unlock()
+            guard stillActive else {
+                DispatchQueue.main.async { completion?(false) }
+                return
+            }
+
+            // Fresh engine per recording picks up hardware input changes (AirPods, USB mics).
+            let engine = AVAudioEngine()
+            let input = engine.inputNode
+
+            if let uid = preferredDeviceUID, !uid.isEmpty {
+                if var deviceID = AudioInputDevice.deviceID(forUID: uid),
+                   let audioUnit = input.audioUnit {
+                    let status = AudioUnitSetProperty(
+                        audioUnit,
+                        kAudioOutputUnitProperty_CurrentDevice,
+                        kAudioUnitScope_Global,
+                        0,
+                        &deviceID,
+                        UInt32(MemoryLayout<AudioDeviceID>.size)
+                    )
+                    if status != noErr {
+                        Log.write("audio: failed to select input device uid=\(uid) status=\(status), falling back to default")
+                    }
                 } else {
-                    self.rawSamples.append(contentsOf: chunk.prefix(remaining))
+                    Log.write("audio: preferred input device uid=\(uid) not connected, using default")
                 }
             }
+
+            let format = input.outputFormat(forBus: 0)
+
+            guard format.sampleRate > 0, format.channelCount > 0 else {
+                self.clearTokenIfMatching(token)
+                DispatchQueue.main.async {
+                    self.onError?("Нет микрофона")
+                    completion?(false)
+                }
+                return
+            }
+
+            self.lock.lock()
+            self.nativeRate = format.sampleRate
+            self.maxRawSamples = Int(format.sampleRate * Self.maxRecordingSeconds)
             self.lock.unlock()
 
-            let level = Self.level(from: chunk)
-            DispatchQueue.main.async { self.onLevel?(level) }
-        }
+            input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
+                guard let self, let channel = buffer.floatChannelData?[0] else { return }
+                let count = Int(buffer.frameLength)
+                if count == 0 { return }
 
-        engine.prepare()
-        do {
-            try engine.start()
-            self.engine = engine
-            isRecording = true
-        } catch {
-            input.removeTap(onBus: 0)
-            onError?("Ошибка микрофона")
+                let chunk = Array(UnsafeBufferPointer(start: channel, count: count))
+
+                self.lock.lock()
+                if self.activeToken == token {
+                    let remaining = max(0, self.maxRawSamples - self.rawSamples.count)
+                    if remaining > 0 {
+                        if chunk.count <= remaining {
+                            self.rawSamples.append(contentsOf: chunk)
+                        } else {
+                            self.rawSamples.append(contentsOf: chunk.prefix(remaining))
+                        }
+                    }
+                }
+                self.lock.unlock()
+
+                let level = Self.level(from: chunk)
+                DispatchQueue.main.async { self.onLevel?(level) }
+            }
+
+            engine.prepare()
+
+            self.lock.lock()
+            let shouldStart = (self.activeToken == token)
+            self.lock.unlock()
+            guard shouldStart else {
+                input.removeTap(onBus: 0)
+                DispatchQueue.main.async { completion?(false) }
+                return
+            }
+
+            do {
+                try engine.start()
+                self.engine = engine
+                self.lock.lock()
+                let stillRecording = (self.activeToken == token)
+                self.isRecording = stillRecording
+                self.lock.unlock()
+                if !stillRecording {
+                    engine.inputNode.removeTap(onBus: 0)
+                    engine.stop()
+                    self.engine = nil
+                }
+                DispatchQueue.main.async { completion?(stillRecording) }
+            } catch {
+                input.removeTap(onBus: 0)
+                self.clearTokenIfMatching(token)
+                DispatchQueue.main.async {
+                    self.onError?("Ошибка микрофона")
+                    completion?(false)
+                }
+            }
         }
     }
 
-    func stopRaw() -> RawCapture {
-        guard isRecording else { return RawCapture(samples: [], sampleRate: nativeRate) }
-        isRecording = false
-        if let engine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-            self.engine = nil
-        }
-
+    func stopRaw(completion: @escaping (RawCapture) -> Void) {
         lock.lock()
-        let captured = rawSamples
-        rawSamples.removeAll(keepingCapacity: false)
+        let wasActive = (activeToken != nil)
+        activeToken = nil
+        isRecording = false
+        let fallbackRate = nativeRate
         lock.unlock()
 
-        return RawCapture(samples: captured, sampleRate: nativeRate)
+        guard wasActive else {
+            completion(RawCapture(samples: [], sampleRate: fallbackRate))
+            return
+        }
+
+        audioQueue.async { [weak self] in
+            guard let self else {
+                DispatchQueue.main.async { completion(RawCapture(samples: [], sampleRate: fallbackRate)) }
+                return
+            }
+            if let engine = self.engine {
+                engine.inputNode.removeTap(onBus: 0)
+                engine.stop()
+                self.engine = nil
+            }
+
+            self.lock.lock()
+            let captured = self.rawSamples
+            let rate = self.nativeRate
+            self.rawSamples.removeAll(keepingCapacity: false)
+            self.lock.unlock()
+
+            DispatchQueue.main.async {
+                completion(RawCapture(samples: captured, sampleRate: rate))
+            }
+        }
     }
 
     static func resampleTo16kHz(_ capture: RawCapture) -> [Float] {
@@ -123,15 +193,26 @@ final class AudioRecorder {
     }
 
     func cancel() {
-        guard isRecording else { return }
+        lock.lock()
+        activeToken = nil
         isRecording = false
-        if let engine {
+        rawSamples.removeAll(keepingCapacity: false)
+        lock.unlock()
+
+        audioQueue.async { [weak self] in
+            guard let self, let engine = self.engine else { return }
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
             self.engine = nil
         }
+    }
+
+    private func clearTokenIfMatching(_ token: UUID) {
         lock.lock()
-        rawSamples.removeAll(keepingCapacity: false)
+        if activeToken == token {
+            activeToken = nil
+            isRecording = false
+        }
         lock.unlock()
     }
 

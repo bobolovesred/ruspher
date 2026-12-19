@@ -287,6 +287,10 @@ struct SettingsRootView: View {
                     Divider().padding(.leading, 14)
                     shortcutRow(keys: ["⌃", "⌥", "Space"], title: "Начать или остановить запись")
                     Divider().padding(.leading, 14)
+                    shortcutRow(keys: ["⌃", "⌥", "V"], title: "Повторно вставить последнюю диктовку")
+                    Divider().padding(.leading, 14)
+                    shortcutRow(keys: ["⌃", "⌥", "H"], title: "Быстрая история (вставка / копирование)")
+                    Divider().padding(.leading, 14)
                     shortcutRow(keys: ["Esc"], title: "Отменить текущую диктовку")
                 }
             }
@@ -880,11 +884,42 @@ struct SettingsRootView: View {
                 }
             }
 
+            if let update = state.availableUpdate {
+                SettingsSectionGroup {
+                    HStack(spacing: 12) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 20))
+                            .foregroundStyle(Color.accentColor)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Доступно обновление v\(update.version)")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text("Новая версия опубликована на GitHub Releases.")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Скачать") {
+                            NSWorkspace.shared.open(update.releaseURL)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                }
+            }
+
             HStack {
                 Text("~/Library/Logs/Ruspher.log")
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.tertiary)
                 Spacer()
+                Button("Проверить обновления") {
+                    UpdateChecker.checkIfNeeded(force: true) { info in
+                        state.availableUpdate = info
+                    }
+                }
+                .controlSize(.small)
                 Button("Показать лог в Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([Log.fileURL])
                 }
