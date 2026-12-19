@@ -5,11 +5,19 @@ struct AppUpdateInfo: Equatable {
     let releaseURL: URL
 }
 
+enum UpdateCheckOutcome: Equatable {
+    case upToDate(current: String)
+    case available(AppUpdateInfo)
+    case unavailablePrivateOrNotFound
+    case failed(String)
+}
+
 /// Quietly checks GitHub Releases at most once every 24 hours.
 enum UpdateChecker {
     private static let lastCheckKey = "updateCheckerLastCheckAt"
     private static let minInterval: TimeInterval = 24 * 60 * 60
     private static let endpoint = URL(string: "https://api.github.com/repos/bobolovesred/ruspher/releases/latest")!
+    static let releasesPageURL = URL(string: "https://github.com/bobolovesred/ruspher/releases")!
 
     private struct GitHubRelease: Decodable {
         let tagName: String
@@ -25,7 +33,7 @@ enum UpdateChecker {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
     }
 
-    static func checkIfNeeded(force: Bool = false, completion: @escaping (AppUpdateInfo?) -> Void) {
+    static func checkIfNeeded(force: Bool = false, completion: @escaping (UpdateCheckOutcome) -> Void) {
         let now = Date()
         if !force,
            let last = UserDefaults.standard.object(forKey: lastCheckKey) as? Date,
@@ -40,13 +48,38 @@ enum UpdateChecker {
         request.setValue("Ruspher/\(currentVersion)", forHTTPHeaderField: "User-Agent")
 
         URLSession.shared.dataTask(with: request) { data, response, error in
-            guard error == nil,
-                  let http = response as? HTTPURLResponse,
-                  http.statusCode == 200,
+            if let error {
+                Log.write("update check error: \(error.localizedDescription)")
+                DispatchQueue.main.async {
+                    completion(.failed(error.localizedDescription))
+                }
+                return
+            }
+
+            guard let http = response as? HTTPURLResponse else {
+                Log.write("update check: invalid response")
+                DispatchQueue.main.async {
+                    completion(.failed("Некорректный ответ сервера"))
+                }
+                return
+            }
+
+            if http.statusCode == 404 || http.statusCode == 401 || http.statusCode == 403 {
+                Log.write("update check: HTTP \(http.statusCode) (repo private or no releases)")
+                DispatchQueue.main.async {
+                    completion(.unavailablePrivateOrNotFound)
+                }
+                return
+            }
+
+            guard http.statusCode == 200,
                   let data,
                   let release = try? JSONDecoder().decode(GitHubRelease.self, from: data),
                   let url = URL(string: release.htmlUrl) else {
-                DispatchQueue.main.async { completion(nil) }
+                Log.write("update check: HTTP \(http.statusCode)")
+                DispatchQueue.main.async {
+                    completion(.failed("HTTP \(http.statusCode)"))
+                }
                 return
             }
 
@@ -55,9 +88,10 @@ enum UpdateChecker {
             DispatchQueue.main.async {
                 if isNewer {
                     Log.write("update available: \(currentVersion) -> \(remote)")
-                    completion(AppUpdateInfo(version: remote, releaseURL: url))
+                    completion(.available(AppUpdateInfo(version: remote, releaseURL: url)))
                 } else {
-                    completion(nil)
+                    Log.write("update check: up to date (\(currentVersion))")
+                    completion(.upToDate(current: currentVersion))
                 }
             }
         }.resume()

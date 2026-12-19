@@ -909,16 +909,54 @@ struct SettingsRootView: View {
                 }
             }
 
+            if let status = state.updateStatusMessage {
+                HStack(spacing: 8) {
+                    Text(status)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if status.contains("приватный") {
+                        Button("Открыть релизы") {
+                            NSWorkspace.shared.open(UpdateChecker.releasesPageURL)
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+
             HStack {
                 Text("~/Library/Logs/Ruspher.log")
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.tertiary)
                 Spacer()
-                Button("Проверить обновления") {
-                    UpdateChecker.checkIfNeeded(force: true) { info in
-                        state.availableUpdate = info
+                Button {
+                    state.checkingForUpdates = true
+                    state.updateStatusMessage = "Проверяю обновления…"
+                    UpdateChecker.checkIfNeeded(force: true) { outcome in
+                        state.checkingForUpdates = false
+                        switch outcome {
+                        case .available(let info):
+                            state.availableUpdate = info
+                            state.updateStatusMessage = "Найдена новая версия v\(info.version)."
+                        case .upToDate(let current):
+                            state.availableUpdate = nil
+                            state.updateStatusMessage = "Установлена последняя версия (v\(current))."
+                        case .unavailablePrivateOrNotFound:
+                            state.availableUpdate = nil
+                            state.updateStatusMessage = "Репозиторий приватный — GitHub API недоступен без токена."
+                        case .failed(let message):
+                            state.updateStatusMessage = "Не удалось проверить: \(message)"
+                        }
+                    }
+                } label: {
+                    if state.checkingForUpdates {
+                        ProgressView()
+                            .controlSize(.mini)
+                    } else {
+                        Text("Проверить обновления")
                     }
                 }
+                .disabled(state.checkingForUpdates)
                 .controlSize(.small)
                 Button("Показать лог в Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([Log.fileURL])

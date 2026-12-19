@@ -67,6 +67,8 @@ final class AppState: ObservableObject {
     @Published var customModelName: String = ""
     @Published var customModelURL: String = ""
     @Published var availableUpdate: AppUpdateInfo?
+    @Published var checkingForUpdates: Bool = false
+    @Published var updateStatusMessage: String?
 
     var activeModel: ModelPreset {
         models.first(where: { $0.id == activeModelID }) ?? ModelPreset.builtIn[0]

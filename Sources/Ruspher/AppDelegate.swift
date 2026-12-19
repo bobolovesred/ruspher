@@ -268,8 +268,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func scheduleUpdateCheck() {
         guard !isPreviewing else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
-            UpdateChecker.checkIfNeeded { info in
-                guard let self, let info else { return }
+            UpdateChecker.checkIfNeeded { outcome in
+                guard let self, case .available(let info) = outcome else { return }
                 self.state.availableUpdate = info
                 self.updateMenuItem?.title = "Доступно обновление v\(info.version)…"
                 self.updateMenuItem?.isHidden = false
