@@ -22,9 +22,9 @@
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.5.1</string>
+    <string>0.6.0</string>
     <key>CFBundleVersion</key>
-    <string>7</string>
+    <string>8</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -32,7 +32,7 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Ruspher записывает голос, чтобы превратить его в текст прямо на этом Mac.</string>
+    <string>Ruspher records your voice to transcribe it locally on this Mac.</string>
     <key>NSHumanReadableCopyright</key>
     <string>MIT · GigaAM-v4, Parakeet, Whisper, Qwen3-ASR</string>
 </dict>
