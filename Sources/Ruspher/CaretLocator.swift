@@ -4,8 +4,11 @@ import ApplicationServices
 /// Finds the on-screen rectangle of the text caret in the focused app, so the
 /// pill can appear right where the user is typing.
 enum CaretLocator {
+    private static let axTimeoutSeconds: Float = 0.2
+
     static func caretRect() -> CGRect? {
         guard let element = focusedElement() else { return nil }
+        AXUIElementSetMessagingTimeout(element, axTimeoutSeconds)
 
         var rangeRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
@@ -43,12 +46,14 @@ enum CaretLocator {
         // Telegram/Qt exposes no system-wide focused element; fall back to the
         // frontmost application's own focused element.
         let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, axTimeoutSeconds)
         if let element = elementAttribute(system, kAXFocusedUIElementAttribute as CFString) {
             return element
         }
 
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         let appElement = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(appElement, axTimeoutSeconds)
         return elementAttribute(appElement, kAXFocusedUIElementAttribute as CFString)
     }
 

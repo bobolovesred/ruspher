@@ -10,7 +10,7 @@ struct TranslatorSettingsView: View {
     @State private var packStatus: AppleTranslationPackStatus = .unavailableOS
     @State private var isCheckingPack = false
     @State private var downloadMessage: String?
-    @State private var testInput = "Привет, можешь посмотреть этот пул-реквест и сказать, всё ли ок?"
+    @State private var testInput = L10n.tr("translator.test.default_input")
     @State private var testOutput = ""
     @State private var testError: String?
     @State private var testDurationMs: Int?

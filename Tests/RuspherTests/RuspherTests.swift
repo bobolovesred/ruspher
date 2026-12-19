@@ -54,6 +54,10 @@ final class RuspherTests: XCTestCase {
             "Привет\nкак дела\n\nПока"
         )
         XCTAssertEqual(
+            AppState.applyReplacements([], to: "Hello, new line how are you new paragraph Bye", voiceCommands: true),
+            "Hello\nhow are you\n\nBye"
+        )
+        XCTAssertEqual(
             AppState.applyReplacements([], to: "Привет, новая строка как дела", voiceCommands: false),
             "Привет, новая строка как дела"
         )
@@ -241,5 +245,186 @@ final class RuspherTests: XCTestCase {
         XCTAssertEqual(L10n.pluralDictations(1, language: .ru), "1 диктовка")
         XCTAssertEqual(L10n.pluralDictations(2, language: .ru), "2 диктовки")
         XCTAssertEqual(L10n.pluralDictations(12, language: .ru), "12 диктовок")
+    }
+
+    // MARK: - Audio Resampling & Multichannel Downmix
+
+    func testAudioResamplerDownmixesMultichannelBuffer() {
+        var ch0: [Float] = [0.0, 0.0, 0.0, 0.0]
+        var ch1: [Float] = [1.0, 0.5, -0.5, -1.0]
+        var mono: [Float] = []
+
+        ch0.withUnsafeMutableBufferPointer { p0 in
+            ch1.withUnsafeMutableBufferPointer { p1 in
+                var ptrs = [p0.baseAddress!, p1.baseAddress!]
+                ptrs.withUnsafeMutableBufferPointer { arrayPtr in
+                    AudioResampler.downmixToMono(
+                        channels: arrayPtr.baseAddress!,
+                        channelCount: 2,
+                        frameCount: 4,
+                        into: &mono
+                    )
+                }
+            }
+        }
+
+        XCTAssertEqual(mono, [0.5, 0.25, -0.25, -0.5])
+    }
+
+    func testAudioResamplerThrowsOnInvalidRatesAndMatchesLength() throws {
+        XCTAssertThrowsError(try AudioResampler.resample([0.1, 0.2], from: 0, to: 16_000))
+
+        // 0.5s sine wave at 48 kHz -> ~8000 samples at 16 kHz.
+        let sourceRate = 48_000.0
+        let count = 24_000
+        let input = (0..<count).map { Float(sin(2.0 * .pi * 440.0 * Double($0) / sourceRate)) }
+        let resampled = try AudioResampler.resample(input, from: sourceRate, to: 16_000)
+        XCTAssertGreaterThan(resampled.count, 7_900)
+        XCTAssertLessThan(resampled.count, 8_100)
+
+        let passthrough = try AudioResampler.resample([0.1, 0.2, 0.3], from: 16_000, to: 16_000)
+        XCTAssertEqual(passthrough, [0.1, 0.2, 0.3])
+    }
+
+    func testStreamingAudioResamplerMatchesChunkedDuration() throws {
+        let stream = try StreamingAudioResampler(sourceRate: 48_000, targetRate: 16_000, maxDurationSeconds: 10)
+        let chunk = [Float](repeating: 0.25, count: 2_048)
+        for _ in 0..<12 {
+            stream.append(monoChunk: chunk)
+        }
+        let output = try stream.finish()
+        let expected = Int(Double(2_048 * 12) * (16_000.0 / 48_000.0))
+        XCTAssertGreaterThan(output.count, expected - 128)
+        XCTAssertLessThan(output.count, expected + 128)
+        XCTAssertEqual(stream.inputFramesProcessed, 2_048 * 12)
+    }
+
+    // MARK: - History Aggregates & Stats
+
+    func testHistoryAggregatesSurviveCapAndSeedLegacyHistory() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ruspher-history-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 12))!
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: now)!
+
+        let store = HistoryStore(directory: dir, limit: 2)
+        store.add(text: "one two three", appName: "Slack", duration: 2.0, date: yesterday)
+        store.add(text: "four five six seven eight", appName: "Telegram", duration: 4.0, date: now)
+        store.add(text: "nine ten", appName: "Slack", duration: 1.5, date: now)
+
+        XCTAssertEqual(store.entries.count, 2)
+        XCTAssertEqual(store.aggregates.totalCount, 3)
+        XCTAssertEqual(store.aggregates.totalWords, 10)
+        XCTAssertEqual(store.aggregates.longestDictationWords, 5)
+
+        let reloaded = HistoryStore(directory: dir, limit: 2)
+        let stats = DictationStats.compute(from: reloaded.aggregates, now: now, calendar: calendar)
+        XCTAssertEqual(stats.totalCount, 3)
+        XCTAssertEqual(stats.totalWords, 10)
+        XCTAssertEqual(stats.todayCount, 2)
+        XCTAssertEqual(stats.todayWords, 7)
+        XCTAssertEqual(stats.streakDays, 2)
+        XCTAssertEqual(stats.bestDayWords, 7)
+        XCTAssertEqual(stats.topApps.first?.name, "Slack")
+        XCTAssertEqual(stats.topApps.first?.words, 5)
+
+        reloaded.clear(resetStats: false)
+        XCTAssertTrue(reloaded.entries.isEmpty)
+        XCTAssertEqual(reloaded.aggregates.totalCount, 3)
+    }
+
+    // MARK: - HotkeyMonitor State Machine
+
+    func testHotkeyMonitorHoldDoubleTapAndUpgrade() {
+        let monitor = HotkeyMonitor()
+        monitor.triggerKey = .rightOption
+
+        var events: [String] = []
+        monitor.onPress = { events.append("press") }
+        monitor.onTranslatePress = { events.append("translatePress") }
+        monitor.onUpgradeToTranslate = { events.append("upgrade") }
+        monitor.onRelease = { events.append("release") }
+        monitor.onHandsFreeLock = { events.append("lock") }
+
+        let t0 = Date(timeIntervalSince1970: 1_000)
+
+        // Simple hold and release
+        monitor.processFlagsChange(keyCode: TriggerKey.rightOption.keyCode, modifierFlags: [.option], now: t0)
+        monitor.processFlagsChange(keyCode: TriggerKey.rightOption.keyCode, modifierFlags: [], now: t0.addingTimeInterval(0.6))
+        XCTAssertEqual(events, ["press", "release"])
+
+        // Upgrade mid-recording by pressing Shift while holding trigger key
+        events.removeAll()
+        monitor.processFlagsChange(keyCode: TriggerKey.rightOption.keyCode, modifierFlags: [.option], now: t0.addingTimeInterval(2.0))
+        monitor.processFlagsChange(keyCode: 56, modifierFlags: [.option, .shift], now: t0.addingTimeInterval(2.2))
+        monitor.processFlagsChange(keyCode: TriggerKey.rightOption.keyCode, modifierFlags: [.shift], now: t0.addingTimeInterval(2.8))
+        XCTAssertEqual(events, ["press", "upgrade", "release"])
+
+        // Double-tap engages hands-free lock; next tap stops immediately
+        events.removeAll()
+        let t1 = t0.addingTimeInterval(5.0)
+        monitor.processFlagsChange(keyCode: TriggerKey.rightOption.keyCode, modifierFlags: [.option], now: t1)
+        monitor.processFlagsChange(keyCode: TriggerKey.rightOption.keyCode, modifierFlags: [], now: t1.addingTimeInterval(0.1))
+        monitor.processFlagsChange(keyCode: TriggerKey.rightOption.keyCode, modifierFlags: [.option], now: t1.addingTimeInterval(0.25))
+        monitor.processFlagsChange(keyCode: TriggerKey.rightOption.keyCode, modifierFlags: [], now: t1.addingTimeInterval(0.35))
+        // Should still be locked (no release yet)
+        XCTAssertEqual(events, ["press", "release", "press", "lock"])
+        // Single tap stops locked dictation
+        monitor.processFlagsChange(keyCode: TriggerKey.rightOption.keyCode, modifierFlags: [.option], now: t1.addingTimeInterval(2.0))
+        monitor.processFlagsChange(keyCode: TriggerKey.rightOption.keyCode, modifierFlags: [], now: t1.addingTimeInterval(2.1))
+        XCTAssertEqual(events, ["press", "release", "press", "lock", "release"])
+    }
+
+    // MARK: - Custom Model URL Validation
+
+    func testAddCustomModelRequiresHTTPSAndAvoidsBuiltInCollision() throws {
+        let suiteName = "dev.ruspher.modeltests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let manager = ModelManager(defaults: defaults)
+        XCTAssertThrowsError(try manager.addCustomModel(name: "Insecure", urlString: "http://example.com/model.gguf"))
+
+        let builtInName = ModelPreset.builtIn[0].fileName
+        let custom = try manager.addCustomModel(
+            name: "Custom GigaAM",
+            urlString: "https://example.com/fork/\(builtInName)"
+        )
+        XCTAssertNotEqual(custom.fileName, builtInName)
+        XCTAssertTrue(custom.fileName.hasSuffix(builtInName))
+    }
+
+    // MARK: - Translator Reasoning Tag Stripping
+
+    func testStripReasoningAndWhitespace() {
+        XCTAssertEqual(
+            TranslatorService.stripReasoningAndWhitespace("<think>internal notes</think>\n  Hello world  "),
+            "Hello world"
+        )
+        XCTAssertEqual(
+            TranslatorService.stripReasoningAndWhitespace("  Привет <think>unfinished"),
+            "Привет"
+        )
+    }
+
+    // MARK: - Quick History Filtering
+
+    func testQuickHistoryFilterMatchesTextOriginalAndAppName() {
+        let now = Date()
+        let entries = [
+            HistoryEntry(date: now, text: "Hello world", appName: "Slack", duration: 1.0, originalText: "Привет мир", translationPair: "RU → EN"),
+            HistoryEntry(date: now, text: "Check pull request", appName: "Xcode", duration: 2.0),
+            HistoryEntry(date: now, text: "Meeting at three", appName: "Telegram", duration: 1.5)
+        ]
+
+        XCTAssertEqual(QuickHistoryModel.filter(entries: entries, query: "", emptyLimit: 2).count, 2)
+        XCTAssertEqual(QuickHistoryModel.filter(entries: entries, query: "привет").map(\.appName), ["Slack"])
+        XCTAssertEqual(QuickHistoryModel.filter(entries: entries, query: "xcode").map(\.text), ["Check pull request"])
+        XCTAssertEqual(QuickHistoryModel.filter(entries: entries, query: "meeting").count, 1)
+        XCTAssertTrue(QuickHistoryModel.filter(entries: entries, query: "nonexistent").isEmpty)
     }
 }

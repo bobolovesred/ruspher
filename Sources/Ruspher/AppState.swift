@@ -40,8 +40,31 @@ final class AppState: ObservableObject {
             refreshStatusText()
         }
     }
+    private struct CompiledReplacement {
+        let from: String
+        let regex: NSRegularExpression?
+        let expandedTo: String
+        let template: String
+    }
+
+    private static let compiledVoiceCommands: [(regex: NSRegularExpression, replacement: String)] = {
+        let definitions: [(pattern: String, replacement: String)] = [
+            ("[ \\t]*[,;:]?[ \\t]*(?<![\\p{L}\\p{N}_])(?:новый\\s+абзац|new\\s+paragraph)(?![\\p{L}\\p{N}_])[.,!?;:]*[ \\t]*", "\n\n"),
+            ("[ \\t]*[,;:]?[ \\t]*(?<![\\p{L}\\p{N}_])(?:новая\\s+строка|new\\s+line)(?![\\p{L}\\p{N}_])[.,!?;:]*[ \\t]*", "\n")
+        ]
+        return definitions.compactMap { def in
+            guard let regex = try? NSRegularExpression(pattern: def.pattern, options: [.caseInsensitive]) else {
+                return nil
+            }
+            return (regex, def.replacement)
+        }
+    }()
+
+    private var compiledReplacements: [CompiledReplacement] = []
+
     @Published var replacements: [Replacement] = [] {
         didSet {
+            compiledReplacements = Self.compileReplacements(replacements)
             guard isInitialized else { return }
             persistReplacements()
         }
@@ -268,6 +291,7 @@ final class AppState: ObservableObject {
                 Replacement(from: "кубернетес", to: "Kubernetes")
             ]
         }
+        compiledReplacements = Self.compileReplacements(replacements)
 
         isInitialized = true
     }
@@ -279,26 +303,41 @@ final class AppState: ObservableObject {
     }
 
     func applyReplacements(to text: String) -> String {
-        Self.applyReplacements(replacements, to: text, voiceCommands: voiceCommands)
+        Self.applyCompiledReplacements(compiledReplacements, to: text, voiceCommands: voiceCommands)
     }
 
     static func applyReplacements(_ rules: [Replacement], to text: String, voiceCommands: Bool = true) -> String {
-        var result = text
-        for rule in rules where !rule.from.isEmpty {
+        applyCompiledReplacements(compileReplacements(rules), to: text, voiceCommands: voiceCommands)
+    }
+
+    private static func compileReplacements(_ rules: [Replacement]) -> [CompiledReplacement] {
+        rules.compactMap { rule in
+            guard !rule.from.isEmpty else { return nil }
             let expandedTo = rule.to
                 .replacingOccurrences(of: "\\n", with: "\n")
                 .replacingOccurrences(of: "\\t", with: "\t")
             let escaped = NSRegularExpression.escapedPattern(for: rule.from)
             let prefix = rule.from.first.map(isWordChar) == true ? "(?<![\\p{L}\\p{N}_])" : ""
             let suffix = rule.from.last.map(isWordChar) == true ? "(?![\\p{L}\\p{N}_])" : ""
-            let pattern = prefix + escaped + suffix
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-                result = result.replacingOccurrences(of: rule.from, with: expandedTo, options: .caseInsensitive)
+            let regex = try? NSRegularExpression(pattern: prefix + escaped + suffix, options: [.caseInsensitive])
+            let template = NSRegularExpression.escapedTemplate(for: expandedTo)
+            return CompiledReplacement(from: rule.from, regex: regex, expandedTo: expandedTo, template: template)
+        }
+    }
+
+    private static func applyCompiledReplacements(
+        _ rules: [CompiledReplacement],
+        to text: String,
+        voiceCommands: Bool
+    ) -> String {
+        var result = text
+        for rule in rules {
+            guard let regex = rule.regex else {
+                result = result.replacingOccurrences(of: rule.from, with: rule.expandedTo, options: .caseInsensitive)
                 continue
             }
-            let template = NSRegularExpression.escapedTemplate(for: expandedTo)
             let range = NSRange(result.startIndex..<result.endIndex, in: result)
-            result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: template)
+            result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: rule.template)
         }
 
         if voiceCommands {
@@ -308,17 +347,10 @@ final class AppState: ObservableObject {
     }
 
     private static func applyVoiceCommands(to text: String) -> String {
-        let commands: [(pattern: String, replacement: String)] = [
-            ("[ \\t]*[,;:]?[ \\t]*(?<![\\p{L}\\p{N}_])новый\\s+абзац(?![\\p{L}\\p{N}_])[.,!?;:]*[ \\t]*", "\n\n"),
-            ("[ \\t]*[,;:]?[ \\t]*(?<![\\p{L}\\p{N}_])новая\\s+строка(?![\\p{L}\\p{N}_])[.,!?;:]*[ \\t]*", "\n")
-        ]
         var result = text
-        for command in commands {
-            guard let regex = try? NSRegularExpression(pattern: command.pattern, options: [.caseInsensitive]) else {
-                continue
-            }
+        for command in compiledVoiceCommands {
             let range = NSRange(result.startIndex..<result.endIndex, in: result)
-            result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: command.replacement)
+            result = command.regex.stringByReplacingMatches(in: result, range: range, withTemplate: command.replacement)
         }
         return result
     }

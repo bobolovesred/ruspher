@@ -40,7 +40,6 @@ enum UpdateChecker {
            now.timeIntervalSince(last) < minInterval {
             return
         }
-        UserDefaults.standard.set(now, forKey: lastCheckKey)
 
         var request = URLRequest(url: endpoint)
         request.timeoutInterval = 8
@@ -63,6 +62,8 @@ enum UpdateChecker {
                 }
                 return
             }
+
+            UserDefaults.standard.set(Date(), forKey: lastCheckKey)
 
             if http.statusCode == 404 || http.statusCode == 401 || http.statusCode == 403 {
                 Log.write("update check: HTTP \(http.statusCode) (repo private or no releases)")

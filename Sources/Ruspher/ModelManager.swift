@@ -60,7 +60,8 @@ struct ModelPreset: Codable, Identifiable, Equatable {
             subtitle: "Русский · Sber · пунктуация и регистр",
             sizeLabel: "243 МБ",
             fileName: "gigaam-v4-e2e-rnnt-Q8_0.gguf",
-            remoteURLString: "https://huggingface.co/handy-computer/gigaam-v4-e2e-rnnt-gguf/resolve/main/gigaam-v4-e2e-rnnt-Q8_0.gguf"
+            remoteURLString: "https://huggingface.co/handy-computer/gigaam-v4-e2e-rnnt-gguf/resolve/main/gigaam-v4-e2e-rnnt-Q8_0.gguf",
+            sha256: "debd6179b9948beba5c60c0944285e577f732610dd50dee1233884e4b46e3e29"
         ),
         ModelPreset(
             id: "parakeet-tdt-v3",
@@ -135,6 +136,7 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
     var onProgress: ((String, Double) -> Void)?
     var onFinish: ((String, Result<URL, Error>) -> Void)?
 
+    private let defaults: UserDefaults
     private var session: URLSession!
     private var task: URLSessionDownloadTask?
     private let stateLock = NSLock()
@@ -156,7 +158,7 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
 
     var activeModelID: String {
         didSet {
-            UserDefaults.standard.set(activeModelID, forKey: Keys.activeModelID)
+            defaults.set(activeModelID, forKey: Keys.activeModelID)
         }
     }
 
@@ -168,13 +170,14 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
         allModels.first(where: { $0.id == activeModelID }) ?? ModelPreset.builtIn[0]
     }
 
-    override init() {
-        if let data = UserDefaults.standard.data(forKey: Keys.customModels),
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let data = defaults.data(forKey: Keys.customModels),
            let decoded = try? JSONDecoder().decode([ModelPreset].self, from: data) {
             self.customModels = decoded
         }
 
-        let storedID = UserDefaults.standard.string(forKey: Keys.activeModelID) ?? ModelPreset.builtIn[0].id
+        let storedID = defaults.string(forKey: Keys.activeModelID) ?? ModelPreset.builtIn[0].id
         let knownIDs = Set((ModelPreset.builtIn + customModels).map(\.id))
         self.activeModelID = knownIDs.contains(storedID) ? storedID : ModelPreset.builtIn[0].id
 
@@ -262,26 +265,36 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
         let trimmedURL = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmedURL),
               let scheme = url.scheme?.lowercased(),
-              scheme == "https" || scheme == "http" else {
+              scheme == "https",
+              let host = url.host, !host.isEmpty else {
             throw ModelManagerError.invalidURL
         }
 
-        let rawFileName = url.lastPathComponent
-        let fileName = rawFileName.isEmpty ? "custom-\(UUID().uuidString.prefix(8)).gguf" : rawFileName
-
-        if let existing = allModels.first(where: { $0.remoteURLString == trimmedURL || $0.fileName == fileName }) {
+        if let existing = allModels.first(where: { $0.remoteURLString == trimmedURL }) {
             return existing
         }
 
+        let id = "custom-\(UUID().uuidString.prefix(8))"
+        let rawFileName = url.lastPathComponent
+        let baseFileName: String
+        if rawFileName.isEmpty || rawFileName == "/" || rawFileName == "." || rawFileName == ".." {
+            baseFileName = "\(id).gguf"
+        } else {
+            baseFileName = rawFileName
+        }
+
+        let collides = allModels.contains(where: { $0.fileName == baseFileName })
+        let fileName = collides ? "\(id)-\(baseFileName)" : baseFileName
+
         let cleanedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName = cleanedName.isEmpty
-            ? fileName.replacingOccurrences(of: ".gguf", with: "").replacingOccurrences(of: ".bin", with: "")
+            ? baseFileName.replacingOccurrences(of: ".gguf", with: "").replacingOccurrences(of: ".bin", with: "")
             : cleanedName
 
         let preset = ModelPreset(
-            id: "custom-\(UUID().uuidString.prefix(8))",
+            id: id,
             name: displayName,
-            subtitle: url.host ?? "Своя ссылка",
+            subtitle: host,
             sizeLabel: "URL",
             fileName: fileName,
             remoteURLString: trimmedURL,
@@ -378,7 +391,7 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
 
     private func persistCustomModels() {
         if let data = try? JSONEncoder().encode(customModels) {
-            UserDefaults.standard.set(data, forKey: Keys.customModels)
+            defaults.set(data, forKey: Keys.customModels)
         }
     }
 

@@ -2,28 +2,25 @@ import AudioToolbox
 import AVFoundation
 import CoreAudio
 
-/// Captures the microphone at the hardware rate, keeps mono float32 samples and
-/// resamples to 16 kHz on stop (what GigaAM expects).
+/// Captures the microphone at the hardware rate, downmixes multichannel input
+/// to mono, and incrementally resamples to 16 kHz Float32 PCM.
 final class AudioRecorder {
     /// Long-form inference is supported, but a single dictation is capped so a
     /// forgotten hotkey cannot grow the in-memory PCM buffer without bound.
     static let maxRecordingSeconds: TimeInterval = 300
 
-    struct RawCapture {
-        let samples: [Float]
-        let sampleRate: Double
-
-        var durationSeconds: TimeInterval {
-            sampleRate > 0 ? Double(samples.count) / sampleRate : 0
-        }
+    struct Capture {
+        let samples16k: [Float]
+        let sourceSampleRate: Double
+        let durationSeconds: TimeInterval
+        let error: Error?
     }
 
     private let audioQueue = DispatchQueue(label: "dev.ruspher.audio", qos: .userInteractive)
     private var engine: AVAudioEngine?
     private let lock = NSLock()
-    private var rawSamples: [Float] = []
+    private var resampler: StreamingAudioResampler?
     private var nativeRate: Double = 48_000
-    private var maxRawSamples = 0
     private var activeToken: UUID?
 
     private(set) var isRecording = false
@@ -40,7 +37,7 @@ final class AudioRecorder {
             return
         }
         activeToken = token
-        rawSamples.removeAll(keepingCapacity: true)
+        resampler = nil
         lock.unlock()
 
         audioQueue.async { [weak self] in
@@ -88,32 +85,38 @@ final class AudioRecorder {
                 return
             }
 
+            let streamResampler: StreamingAudioResampler
+            do {
+                streamResampler = try StreamingAudioResampler(
+                    sourceRate: format.sampleRate,
+                    targetRate: AudioResampler.targetSampleRate,
+                    maxDurationSeconds: Self.maxRecordingSeconds
+                )
+            } catch {
+                Log.write("audio: failed to init resampler rate=\(format.sampleRate) error=\(error.localizedDescription)")
+                self.clearTokenIfMatching(token)
+                DispatchQueue.main.async {
+                    self.onError?(L10n.tr("overlay.mic_error"))
+                    completion?(false)
+                }
+                return
+            }
+
             self.lock.lock()
             self.nativeRate = format.sampleRate
-            self.maxRawSamples = Int(format.sampleRate * Self.maxRecordingSeconds)
+            self.resampler = streamResampler
             self.lock.unlock()
 
             input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
-                guard let self, let channel = buffer.floatChannelData?[0] else { return }
-                let count = Int(buffer.frameLength)
-                if count == 0 { return }
+                guard let self else { return }
 
-                let chunk = Array(UnsafeBufferPointer(start: channel, count: count))
-
+                var level: Float = 0
                 self.lock.lock()
-                if self.activeToken == token {
-                    let remaining = max(0, self.maxRawSamples - self.rawSamples.count)
-                    if remaining > 0 {
-                        if chunk.count <= remaining {
-                            self.rawSamples.append(contentsOf: chunk)
-                        } else {
-                            self.rawSamples.append(contentsOf: chunk.prefix(remaining))
-                        }
-                    }
+                if self.activeToken == token, let resampler = self.resampler {
+                    level = resampler.append(buffer: buffer)
                 }
                 self.lock.unlock()
 
-                let level = Self.level(from: chunk)
                 DispatchQueue.main.async { self.onLevel?(level) }
             }
 
@@ -124,6 +127,11 @@ final class AudioRecorder {
             self.lock.unlock()
             guard shouldStart else {
                 input.removeTap(onBus: 0)
+                self.lock.lock()
+                if self.resampler === streamResampler {
+                    self.resampler = nil
+                }
+                self.lock.unlock()
                 DispatchQueue.main.async { completion?(false) }
                 return
             }
@@ -139,6 +147,11 @@ final class AudioRecorder {
                     engine.inputNode.removeTap(onBus: 0)
                     engine.stop()
                     self.engine = nil
+                    self.lock.lock()
+                    if self.resampler === streamResampler {
+                        self.resampler = nil
+                    }
+                    self.lock.unlock()
                 }
                 DispatchQueue.main.async { completion?(stillRecording) }
             } catch {
@@ -152,7 +165,7 @@ final class AudioRecorder {
         }
     }
 
-    func stopRaw(completion: @escaping (RawCapture) -> Void) {
+    func stop(completion: @escaping (Capture) -> Void) {
         lock.lock()
         let wasActive = (activeToken != nil)
         activeToken = nil
@@ -161,13 +174,15 @@ final class AudioRecorder {
         lock.unlock()
 
         guard wasActive else {
-            completion(RawCapture(samples: [], sampleRate: fallbackRate))
+            completion(Capture(samples16k: [], sourceSampleRate: fallbackRate, durationSeconds: 0, error: nil))
             return
         }
 
         audioQueue.async { [weak self] in
             guard let self else {
-                DispatchQueue.main.async { completion(RawCapture(samples: [], sampleRate: fallbackRate)) }
+                DispatchQueue.main.async {
+                    completion(Capture(samples16k: [], sourceSampleRate: fallbackRate, durationSeconds: 0, error: nil))
+                }
                 return
             }
             if let engine = self.engine {
@@ -177,26 +192,38 @@ final class AudioRecorder {
             }
 
             self.lock.lock()
-            let captured = self.rawSamples
+            let activeResampler = self.resampler
             let rate = self.nativeRate
-            self.rawSamples.removeAll(keepingCapacity: false)
+            self.resampler = nil
             self.lock.unlock()
 
+            let capture: Capture
+            if let activeResampler {
+                let duration = activeResampler.sourceRate > 0
+                    ? Double(activeResampler.inputFramesProcessed) / activeResampler.sourceRate
+                    : 0
+                do {
+                    let samples = try activeResampler.finish()
+                    capture = Capture(samples16k: samples, sourceSampleRate: rate, durationSeconds: duration, error: nil)
+                } catch {
+                    capture = Capture(samples16k: [], sourceSampleRate: rate, durationSeconds: duration, error: error)
+                }
+            } else {
+                capture = Capture(samples16k: [], sourceSampleRate: rate, durationSeconds: 0, error: nil)
+            }
+
             DispatchQueue.main.async {
-                completion(RawCapture(samples: captured, sampleRate: rate))
+                completion(capture)
             }
         }
-    }
-
-    static func resampleTo16kHz(_ capture: RawCapture) -> [Float] {
-        resample(capture.samples, from: capture.sampleRate, to: 16_000)
     }
 
     func cancel() {
         lock.lock()
         activeToken = nil
         isRecording = false
-        rawSamples.removeAll(keepingCapacity: false)
+        resampler?.reset()
+        resampler = nil
         lock.unlock()
 
         audioQueue.async { [weak self] in
@@ -212,72 +239,9 @@ final class AudioRecorder {
         if activeToken == token {
             activeToken = nil
             isRecording = false
+            resampler?.reset()
+            resampler = nil
         }
         lock.unlock()
-    }
-
-    // MARK: - Helpers
-
-    private static func level(from samples: [Float]) -> Float {
-        guard !samples.isEmpty else { return 0 }
-        var sum: Float = 0
-        for value in samples { sum += value * value }
-        let rms = sqrt(sum / Float(samples.count))
-        let db = 20 * log10(max(rms, 1e-7))
-        // Gate quiet-room floor (-45 dB) and reach full dynamic range across
-        // normal conversational laptop mic levels (-45..-14 dB).
-        let normalized = max(0, min(1, (db + 45) / 31))
-        return pow(normalized, 1.15)
-    }
-
-    private static func resample(_ input: [Float], from sourceRate: Double, to targetRate: Double) -> [Float] {
-        guard !input.isEmpty else { return [] }
-        guard abs(sourceRate - targetRate) > 1 else { return input }
-
-        guard
-            let sourceFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sourceRate, channels: 1, interleaved: false),
-            let targetFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: targetRate, channels: 1, interleaved: false),
-            let converter = AVAudioConverter(from: sourceFormat, to: targetFormat),
-            let sourceBuffer = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: AVAudioFrameCount(input.count))
-        else {
-            return input
-        }
-
-        sourceBuffer.frameLength = AVAudioFrameCount(input.count)
-        input.withUnsafeBufferPointer { pointer in
-            if let base = pointer.baseAddress {
-                sourceBuffer.floatChannelData![0].update(from: base, count: input.count)
-            }
-        }
-
-        let ratio = targetRate / sourceRate
-        let capacity = AVAudioFrameCount(Double(input.count) * ratio + 4096)
-        guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else {
-            return input
-        }
-
-        var consumed = false
-        var error: NSError?
-        let status = converter.convert(to: outputBuffer, error: &error) { _, outStatus in
-            if consumed {
-                outStatus.pointee = .endOfStream
-                return nil
-            }
-            consumed = true
-            outStatus.pointee = .haveData
-            return sourceBuffer
-        }
-
-        if let error {
-            print("Ruspher: resample error: \(error)")
-            return input
-        }
-        if status == .error || outputBuffer.frameLength == 0 {
-            return input
-        }
-
-        let frames = Int(outputBuffer.frameLength)
-        guard let channel = outputBuffer.floatChannelData?[0] else { return input }
-        return Array(UnsafeBufferPointer(start: channel, count: frames))
     }
 }

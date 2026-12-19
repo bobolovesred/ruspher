@@ -227,15 +227,18 @@ final class HotkeyMonitor {
     }
 
     private func handleFlags(_ event: NSEvent) {
-        if isDown && isTranslateModifierKeyCode(event.keyCode) && isTranslateModifierPresent(in: event.modifierFlags) {
+        processFlagsChange(keyCode: event.keyCode, modifierFlags: event.modifierFlags, now: Date())
+    }
+
+    func processFlagsChange(keyCode: UInt16, modifierFlags: NSEvent.ModifierFlags, now: Date = Date()) {
+        if isDown && isTranslateModifierKeyCode(keyCode) && isTranslateModifierPresent(in: modifierFlags) {
             onUpgradeToTranslate?()
             return
         }
 
-        guard event.keyCode == triggerKey.keyCode else { return }
-        let isDownNow = event.modifierFlags.contains(triggerKey.modifierFlag)
-        let translateHeld = isTranslateModifierPresent(in: event.modifierFlags)
-        let now = Date()
+        guard keyCode == triggerKey.keyCode else { return }
+        let isDownNow = modifierFlags.contains(triggerKey.modifierFlag)
+        let translateHeld = isTranslateModifierPresent(in: modifierFlags)
 
         if isDownNow && !isDown {
             isDown = true

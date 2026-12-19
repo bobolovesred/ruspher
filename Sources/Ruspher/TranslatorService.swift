@@ -283,11 +283,15 @@ enum TranslatorService {
         return cleaned
     }
 
-    private static func stripReasoningAndWhitespace(_ text: String) -> String {
+    static func stripReasoningAndWhitespace(_ text: String) -> String {
         var result = text
         if let regex = try? NSRegularExpression(pattern: "<think>[\\s\\S]*?</think>", options: [.caseInsensitive]) {
             let range = NSRange(result.startIndex..<result.endIndex, in: result)
             result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: "")
+        }
+        if let unclosed = try? NSRegularExpression(pattern: "<think>[\\s\\S]*$", options: [.caseInsensitive]) {
+            let range = NSRange(result.startIndex..<result.endIndex, in: result)
+            result = unclosed.stringByReplacingMatches(in: result, range: range, withTemplate: "")
         }
         result = result.trimmingCharacters(in: .whitespacesAndNewlines)
         return result

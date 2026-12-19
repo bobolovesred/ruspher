@@ -106,7 +106,7 @@ enum TextInserter {
             smartCase: smartCase,
             protectedTerms: protectedTerms
         )
-        return finalizeInsert(
+        return finalizeInsertSync(
             axOutcome: axOutcome,
             frontPID: frontApp.pid,
             autoSpace: autoSpace,
@@ -146,14 +146,14 @@ enum TextInserter {
                     protectedTerms: protectedTerms
                 )
                 DispatchQueue.main.async {
-                    let ok = finalizeInsert(
+                    finalizeInsertAsync(
                         axOutcome: axOutcome,
                         frontPID: frontApp.pid,
                         autoSpace: autoSpace,
                         smartCase: smartCase,
-                        protectedTerms: protectedTerms
+                        protectedTerms: protectedTerms,
+                        completion: completion
                     )
-                    completion(ok)
                 }
             }
         }
@@ -165,7 +165,37 @@ enum TextInserter {
         }
     }
 
-    private static func finalizeInsert(
+    private static func prepareClipboardText(
+        axOutcome: AXInsertOutcome,
+        frontPID: pid_t?,
+        autoSpace: Bool,
+        smartCase: Bool,
+        protectedTerms: [String]
+    ) -> String {
+        var clipboardText = axOutcome.text
+        cacheLock.lock()
+        let prevPID = lastInsertPID
+        let prevAt = lastInsertAt
+        let prevChar = lastInsertChar
+        cacheLock.unlock()
+
+        if autoSpace, !axOutcome.inspectedContext,
+           let frontPID,
+           let lastPID = prevPID, lastPID == frontPID,
+           let lastAt = prevAt, Date().timeIntervalSince(lastAt) < 12 {
+            if smartCase {
+                clipboardText = applySmartCase(
+                    clipboardText,
+                    precedingNonSpace: prevChar,
+                    protectedTerms: protectedTerms
+                )
+            }
+            clipboardText = applyAutoSpace(clipboardText, preceding: prevChar, following: nil)
+        }
+        return clipboardText
+    }
+
+    private static func finalizeInsertSync(
         axOutcome: AXInsertOutcome,
         frontPID: pid_t?,
         autoSpace: Bool,
@@ -177,20 +207,13 @@ enum TextInserter {
             return true
         }
 
-        var clipboardText = axOutcome.text
-        if autoSpace, !axOutcome.inspectedContext,
-           let frontPID,
-           let lastPID = lastInsertPID, lastPID == frontPID,
-           let lastAt = lastInsertAt, Date().timeIntervalSince(lastAt) < 12 {
-            if smartCase {
-                clipboardText = applySmartCase(
-                    clipboardText,
-                    precedingNonSpace: lastInsertChar,
-                    protectedTerms: protectedTerms
-                )
-            }
-            clipboardText = applyAutoSpace(clipboardText, preceding: lastInsertChar, following: nil)
-        }
+        let clipboardText = prepareClipboardText(
+            axOutcome: axOutcome,
+            frontPID: frontPID,
+            autoSpace: autoSpace,
+            smartCase: smartCase,
+            protectedTerms: protectedTerms
+        )
 
         Log.write("insert: falling back to clipboard")
         let pasted = pasteViaClipboard(
@@ -207,10 +230,50 @@ enum TextInserter {
         return pasted
     }
 
+    private static func finalizeInsertAsync(
+        axOutcome: AXInsertOutcome,
+        frontPID: pid_t?,
+        autoSpace: Bool,
+        smartCase: Bool,
+        protectedTerms: [String],
+        completion: @escaping (Bool) -> Void
+    ) {
+        if axOutcome.inserted {
+            recordInsertion(axOutcome.text, pid: frontPID)
+            completion(true)
+            return
+        }
+
+        let clipboardText = prepareClipboardText(
+            axOutcome: axOutcome,
+            frontPID: frontPID,
+            autoSpace: autoSpace,
+            smartCase: smartCase,
+            protectedTerms: protectedTerms
+        )
+
+        Log.write("insert: falling back to clipboard")
+        pasteViaClipboardAsync(
+            clipboardText,
+            verifyElement: axOutcome.element,
+            valueBefore: axOutcome.valueBefore
+        ) { pasted, usedClipboard in
+            if pasted {
+                recordInsertion(clipboardText, pid: frontPID)
+                if usedClipboard, axOutcome.shouldCacheClipboard {
+                    saveStrategy(.clipboard, for: axOutcome.cacheKey)
+                }
+            }
+            completion(pasted)
+        }
+    }
+
     private static func recordInsertion(_ text: String, pid: pid_t?) {
+        cacheLock.lock()
         lastInsertAt = Date()
         lastInsertPID = pid
         lastInsertChar = text.last
+        cacheLock.unlock()
     }
 
     static func applySmartCase(
@@ -592,11 +655,37 @@ enum TextInserter {
         verifyElement: AXUIElement? = nil,
         valueBefore: String? = nil
     ) -> Bool {
+        var succeeded = false
+        var finished = false
+        let started = pasteViaClipboardAsync(
+            text,
+            verifyElement: verifyElement,
+            valueBefore: valueBefore
+        ) { ok, _ in
+            succeeded = ok
+            finished = true
+        }
+        guard started else { return false }
+        let deadline = Date().addingTimeInterval(0.35)
+        while !finished && Date() < deadline {
+            RunLoop.current.run(mode: .default, before: deadline)
+        }
+        return finished ? succeeded : true
+    }
+
+    @discardableResult
+    private static func pasteViaClipboardAsync(
+        _ text: String,
+        verifyElement: AXUIElement? = nil,
+        valueBefore: String? = nil,
+        completion: @escaping (_ inserted: Bool, _ usedClipboard: Bool) -> Void
+    ) -> Bool {
         // Secure Input blocks synthetic keyboard events. Keep the dictated text
         // in the clipboard so the user can paste it manually.
         if IsSecureEventInputEnabled() {
             copyToClipboard(text)
             Log.write("insert: secure input enabled; clipboard paste skipped")
+            completion(false, false)
             return false
         }
 
@@ -606,15 +695,16 @@ enum TextInserter {
 
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
+        let ourChangeCount = pasteboard.changeCount
 
         let restoreClipboard = {
-            if pasteboard.string(forType: .string) == text {
-                if saved.items.isEmpty, let savedString {
-                    pasteboard.clearContents()
-                    pasteboard.setString(savedString, forType: .string)
-                } else {
-                    restore(saved, to: pasteboard)
-                }
+            // Only restore if nothing else touched the pasteboard since our write.
+            guard pasteboard.changeCount == ourChangeCount else { return }
+            if saved.items.isEmpty, let savedString {
+                pasteboard.clearContents()
+                pasteboard.setString(savedString, forType: .string)
+            } else {
+                restore(saved, to: pasteboard)
             }
         }
 
@@ -627,13 +717,14 @@ enum TextInserter {
                valueNow != valueBefore {
                 Log.write("insert: ax applied late; skipping clipboard paste")
                 restoreClipboard()
+                completion(true, false)
                 return
             }
 
             let posted = postCommandV()
             Log.write("insert: clipboard paste posted=\(posted)")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                // Only restore if nothing else has replaced our text.
+            completion(posted, posted)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                 restoreClipboard()
             }
         }
