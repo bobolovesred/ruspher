@@ -24,6 +24,9 @@
 "menu.history" = "История…";
 "menu.stats" = "Статистика…";
 "menu.copy_last" = "Скопировать последнюю диктовку";
+"menu.translate_last" = "Перевести последнюю (%@)";
+"menu.retranscribe_last" = "Повторить распознавание";
+"menu.retranscribe_empty" = "Аудио ещё не записано";
 "menu.model_not_loaded" = "Модель не загружена";
 "menu.model_ready_named" = "%@ · готова";
 "menu.model_download_suffix" = "%@ (скачать)";
@@ -192,6 +195,8 @@
 /* Quick History HUD */
 "quick.title" = "Быстрая история";
 "quick.hints" = "⏎ вставить · ⌘C копировать · Esc";
+"quick.search_placeholder" = "Поиск по истории…";
+"quick.no_results" = "Ничего не найдено";
 "quick.empty_title" = "История пока пуста";
 "quick.empty_subtitle" = "Продиктуйте что-нибудь — фразы появятся здесь.";
 

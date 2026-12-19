@@ -24,6 +24,9 @@
 "menu.history" = "History…";
 "menu.stats" = "Statistics…";
 "menu.copy_last" = "Copy last dictation";
+"menu.translate_last" = "Translate last (%@)";
+"menu.retranscribe_last" = "Re-transcribe last";
+"menu.retranscribe_empty" = "No audio recorded yet";
 "menu.model_not_loaded" = "Model not loaded";
 "menu.model_ready_named" = "%@ · ready";
 "menu.model_download_suffix" = "%@ (download)";
@@ -192,6 +195,8 @@
 /* Quick History HUD */
 "quick.title" = "Quick history";
 "quick.hints" = "⏎ insert · ⌘C copy · Esc";
+"quick.search_placeholder" = "Search history…";
+"quick.no_results" = "No matching dictations";
 "quick.empty_title" = "History is empty";
 "quick.empty_subtitle" = "Dictate something and your phrases will show up here.";
 

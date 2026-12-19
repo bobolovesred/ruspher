@@ -41,13 +41,15 @@ final class ModelCoordinator {
         loadModel(active, notify: false)
     }
 
-    func selectAndLoadModel(_ preset: ModelPreset, notify: Bool) {
+    func selectAndLoadModel(_ preset: ModelPreset, notify: Bool, completion: ((Bool) -> Void)? = nil) {
         guard canSwitchModel() else {
             overlay.message(L10n.tr("overlay.finish_dictation"), autoHide: 1.8)
+            completion?(false)
             return
         }
         guard !isLoadingModel else {
             overlay.message(L10n.tr("overlay.model_loading"), autoHide: 1.8)
+            completion?(false)
             return
         }
         ModelManager.shared.activeModelID = preset.id
@@ -57,13 +59,17 @@ final class ModelCoordinator {
             state.modelReady = false
             state.setStatus(key: "model.status.not_downloaded")
             onMenuRefresh()
+            completion?(false)
             return
         }
-        loadModel(preset, notify: notify)
+        loadModel(preset, notify: notify, completion: completion)
     }
 
-    func loadModel(_ preset: ModelPreset, notify: Bool) {
-        guard !isLoadingModel else { return }
+    func loadModel(_ preset: ModelPreset, notify: Bool, completion: ((Bool) -> Void)? = nil) {
+        guard !isLoadingModel else {
+            completion?(false)
+            return
+        }
         isLoadingModel = true
         state.modelLoading = true
         state.lastError = nil
@@ -89,6 +95,7 @@ final class ModelCoordinator {
                 } else {
                     self.onFirstRunReady()
                 }
+                completion?(true)
             case .failure(let error):
                 Log.write("model load failed name=\(preset.name) error=\(error)")
                 self.state.modelReady = false
@@ -97,6 +104,7 @@ final class ModelCoordinator {
                 self.state.lastError = "\(preset.name): \(error.localizedDescription)"
                 self.onMenuRefresh()
                 self.overlay.message(L10n.tr("overlay.model_error"), autoHide: 2.5)
+                completion?(false)
             }
         }
     }

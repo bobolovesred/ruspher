@@ -30,13 +30,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var translateDictateItem: NSMenuItem?
     private var pasteLastItem: NSMenuItem?
     private var copyLastItem: NSMenuItem?
+    private var translateLastItem: NSMenuItem?
+    private var retranscribeLastItem: NSMenuItem?
+    private var retranscribeSubmenu: NSMenu?
     private var settingsWindow: NSWindow?
     private var onboardingWindow: NSWindow?
     private var permissionTimer: Timer?
     private var previewTimer: Timer?
     private var cancellables: Set<AnyCancellable> = []
 
+    private struct LastAudioCapture {
+        let samples16k: [Float]
+        let duration: TimeInterval
+        let appName: String
+    }
+
     private var lastTranscript: String = ""
+    private var lastOriginalTranscript: String = ""
+    private var lastAudioCapture: LastAudioCapture?
     private var recordingAppName = "—"
     private var recordingStartedAt: Date?
     private var recordingLimitWork: DispatchWorkItem?
@@ -192,6 +203,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         copyLast.isEnabled = false
         menu.addItem(copyLast)
         copyLastItem = copyLast
+
+        let translateLast = NSMenuItem(
+            title: L10n.tr("menu.translate_last", state.translatorSettings.pairLabel),
+            action: #selector(translateLastTranscript),
+            keyEquivalent: ""
+        )
+        translateLast.image = menuSymbol("arrow.triangle.2.circlepath.circle")
+        translateLast.target = self
+        translateLast.isEnabled = false
+        menu.addItem(translateLast)
+        translateLastItem = translateLast
+
+        let retranscribeItem = NSMenuItem(title: L10n.tr("menu.retranscribe_last"), action: nil, keyEquivalent: "")
+        retranscribeItem.image = menuSymbol("waveform.badge.magnifyingglass")
+        let retranscribeMenu = NSMenu()
+        retranscribeItem.submenu = retranscribeMenu
+        retranscribeItem.isEnabled = false
+        menu.addItem(retranscribeItem)
+        retranscribeLastItem = retranscribeItem
+        retranscribeSubmenu = retranscribeMenu
 
         menu.addItem(.separator())
 
@@ -443,10 +474,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             ? L10n.tr("menu.model_ready_named", active.name)
             : state.statusText
         modelStatusItem?.image = menuSymbol(state.modelReady ? "checkmark.circle" : "cpu")
-        copyLastItem?.isEnabled = !lastTranscript.isEmpty || !history.entries.isEmpty
-        pasteLastItem?.isEnabled = !lastTranscript.isEmpty || !history.entries.isEmpty
+        let hasLastText = !lastTranscript.isEmpty || !history.entries.isEmpty
+        copyLastItem?.isEnabled = hasLastText
+        pasteLastItem?.isEnabled = hasLastText
         translateDictateItem?.title = L10n.tr("menu.dictate_translate", state.translatorSettings.pairLabel)
         translateDictateItem?.isHidden = !state.translatorEnabled
+        translateLastItem?.title = L10n.tr("menu.translate_last", state.translatorSettings.pairLabel)
+        translateLastItem?.isHidden = !state.translatorEnabled
+        translateLastItem?.isEnabled = state.translatorEnabled && phase == .idle && hasLastText
+
+        let hasAudio = lastAudioCapture != nil
+        retranscribeLastItem?.isEnabled = hasAudio && phase == .idle && !models.isLoadingModel && !state.modelDownloading
+        if let retranscribeMenu = retranscribeSubmenu {
+            retranscribeMenu.removeAllItems()
+            if hasAudio {
+                let installedModels = state.models.filter { ModelManager.shared.isPresent($0) }
+                for preset in installedModels {
+                    let isActive = preset.id == active.id && state.modelReady
+                    let item = NSMenuItem(title: preset.name, action: #selector(retranscribeLastWithModel(_:)), keyEquivalent: "")
+                    item.representedObject = preset.id
+                    item.target = self
+                    item.state = isActive ? .on : .off
+                    item.isEnabled = phase == .idle && !models.isLoadingModel && !state.modelDownloading
+                    retranscribeMenu.addItem(item)
+                }
+            } else {
+                let empty = NSMenuItem(title: L10n.tr("menu.retranscribe_empty"), action: nil, keyEquivalent: "")
+                empty.isEnabled = false
+                retranscribeMenu.addItem(empty)
+            }
+        }
 
         guard let submenu = modelSubmenu else { return }
         submenu.removeAllItems()
@@ -528,6 +585,126 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         overlay.message(L10n.tr("overlay.copied"), autoHide: 1.2)
     }
 
+    @objc private func translateLastTranscript() {
+        guard phase == .idle else { return }
+        guard state.translatorEnabled else {
+            overlay.message(L10n.tr("overlay.translator_disabled"), autoHide: 1.8)
+            state.settingsSection = .translator
+            showSettings()
+            return
+        }
+
+        let sourceText: String
+        if !lastOriginalTranscript.isEmpty {
+            sourceText = lastOriginalTranscript
+        } else if !lastTranscript.isEmpty {
+            sourceText = lastTranscript
+        } else if let latest = history.entries.first {
+            sourceText = latest.originalText ?? latest.text
+        } else {
+            overlay.message(L10n.tr("overlay.history_empty"), autoHide: 1.4)
+            return
+        }
+
+        let trimmed = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        let settings = state.translatorSettings
+        let duration = lastAudioCapture?.duration ?? history.entries.first?.duration ?? 0
+        let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? recordingAppName
+
+        phase = .transcribing
+        refreshMenu()
+        overlay.model.accentHex = TranslatorService.accentHex
+        overlay.model.translationBadge = settings.pairLabel
+        overlay.show(.transcribing, anchor: CaretLocator.caretRect())
+
+        Task {
+            do {
+                let translated = try await TranslatorService.translate(trimmed, settings: settings)
+                Log.write("translate last \(settings.pairLabel) backend=\(settings.backend.rawValue) chars=\(translated.count)")
+                await MainActor.run {
+                    self.recordingAppName = appName
+                    self.finishInsertion(
+                        text: translated,
+                        duration: duration,
+                        originalText: trimmed,
+                        translationPair: settings.pairLabel,
+                        warningMessage: nil
+                    )
+                }
+            } catch {
+                let nsError = error as NSError
+                Log.write("translate last failed: \(nsError.domain)#\(nsError.code) \(nsError.localizedDescription)")
+                await MainActor.run {
+                    self.phase = .idle
+                    self.overlay.model.translationBadge = nil
+                    self.refreshMenu()
+                    let message = (error as? TranslatorError).map { _ in error.localizedDescription } ?? L10n.tr("overlay.translation_error")
+                    self.overlay.message(message, autoHide: 2.8)
+                }
+            }
+        }
+    }
+
+    @objc private func retranscribeLastWithModel(_ sender: NSMenuItem) {
+        guard phase == .idle,
+              let capture = lastAudioCapture,
+              let modelID = sender.representedObject as? String,
+              let preset = state.models.first(where: { $0.id == modelID }),
+              ModelManager.shared.isPresent(preset) else { return }
+
+        let runTranscription = { [weak self] in
+            guard let self else { return }
+            self.phase = .transcribing
+            self.refreshMenu()
+            self.overlay.model.accentHex = preset.accentHex
+            self.overlay.model.translationBadge = nil
+            self.overlay.show(.transcribing, anchor: CaretLocator.caretRect())
+
+            self.engine.transcribe(capture.samples16k) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(let text):
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else {
+                        self.phase = .idle
+                        self.refreshMenu()
+                        self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.4)
+                        return
+                    }
+                    let prepared = self.state.applyReplacements(to: trimmed)
+                    Log.write("retranscribed model=\(preset.name) chars=\(prepared.count)")
+                    self.recordingAppName = NSWorkspace.shared.frontmostApplication?.localizedName ?? capture.appName
+                    self.finishInsertion(
+                        text: prepared,
+                        duration: capture.duration,
+                        originalText: nil,
+                        translationPair: nil,
+                        warningMessage: nil
+                    )
+                case .failure(let error):
+                    Log.write("retranscribe failed model=\(preset.name) error=\(error.localizedDescription)")
+                    self.phase = .idle
+                    self.refreshMenu()
+                    self.overlay.message(L10n.tr("overlay.error"), autoHide: 2.2)
+                }
+            }
+        }
+
+        if preset.id == state.activeModelID && state.modelReady {
+            runTranscription()
+        } else {
+            models.selectAndLoadModel(preset, notify: false) { [weak self] ok in
+                guard ok else {
+                    self?.refreshMenu()
+                    return
+                }
+                runTranscription()
+            }
+        }
+    }
+
     // MARK: - Dictation
 
     @objc private func toggleDictation() {
@@ -604,14 +781,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         overlay.show(.recording, anchor: CaretLocator.caretRect())
 
         let shouldDuck = state.duckAudio
+        let startToken = startedAt
         recorder.start(preferredDeviceUID: state.inputDeviceUID) { [weak self] started in
             guard let self else { return }
-            if started, self.phase == .recording {
+            if started, self.phase == .recording, self.recordingStartedAt == startToken {
                 if shouldDuck { self.ducker.duck() }
                 self.scheduleRecordingLimit()
                 self.scheduleSilenceHint()
             } else if !started {
                 self.hotkey.resetLock()
+                if self.phase == .recording, self.recordingStartedAt == startToken {
+                    self.recordingLimitWork?.cancel()
+                    self.recordingLimitWork = nil
+                    self.silenceHintWork?.cancel()
+                    self.silenceHintWork = nil
+                    self.overlay.model.micSilentWarning = false
+                    self.overlay.model.handsFree = false
+                    self.overlay.model.recordingStartedAt = nil
+                    self.overlay.model.translationBadge = nil
+                    self.dictationTranslateMode = false
+                    self.ducker.restore()
+                    self.phase = .idle
+                    if self.overlay.model.state == .recording {
+                        self.overlay.hide()
+                    }
+                }
             }
         }
     }
@@ -663,9 +857,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ducker.restore()
 
         let duration = Date().timeIntervalSince(recordingStartedAt ?? Date())
-        recorder.stopRaw { [weak self] capture in
+        recorder.stop { [weak self] capture in
             guard let self else { return }
-            Log.write("stop recording rawSamples=\(capture.samples.count) rate=\(Int(capture.sampleRate)) duration=\(String(format: "%.1f", duration))")
+            Log.write("stop recording samples16k=\(capture.samples16k.count) rate=\(Int(capture.sourceSampleRate)) duration=\(String(format: "%.1f", duration))")
+
+            if let error = capture.error {
+                Log.write("audio resample failed: \(error.localizedDescription)")
+                self.phase = .idle
+                self.overlay.model.translationBadge = nil
+                self.overlay.message(L10n.tr("overlay.mic_error"), autoHide: 2.2)
+                return
+            }
 
             // Ignore brief taps (< 250 ms), including the first tap of a double-tap.
             guard capture.durationSeconds > 0.25 else {
@@ -675,80 +877,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return
             }
 
+            let samples = capture.samples16k
+            guard samples.count > 1_600 else {
+                self.phase = .idle
+                self.overlay.model.translationBadge = nil
+                self.overlay.hide()
+                return
+            }
+
+            // Retain the most recent 16 kHz clip in memory for one-click retry / translation.
+            self.lastAudioCapture = LastAudioCapture(
+                samples16k: samples,
+                duration: duration,
+                appName: self.recordingAppName
+            )
+            self.refreshMenu()
+
             self.haptic(.generic)
             if self.state.playSound { NSSound(named: "Tink")?.play() }
             self.overlay.show(.transcribing)
 
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let samples = AudioRecorder.resampleTo16kHz(capture)
+            self.engine.transcribe(samples) { [weak self] result in
                 guard let self else { return }
-                guard samples.count > 1_600 else {
-                    DispatchQueue.main.async {
+                switch result {
+                case .success(let text):
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else {
                         self.phase = .idle
                         self.overlay.model.translationBadge = nil
-                        self.overlay.hide()
+                        self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.4)
+                        return
                     }
-                    return
-                }
+                    let prepared = self.state.applyReplacements(to: trimmed)
+                    Log.write("transcribed chars=\(prepared.count)")
 
-                self.engine.transcribe(samples) { [weak self] result in
-                    guard let self else { return }
-                    switch result {
-                    case .success(let text):
-                        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !trimmed.isEmpty else {
-                            self.phase = .idle
-                            self.overlay.model.translationBadge = nil
-                            self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.4)
-                            return
-                        }
-                        let prepared = self.state.applyReplacements(to: trimmed)
-                        Log.write("transcribed chars=\(prepared.count)")
-
-                        if shouldTranslate {
-                            Task {
-                                do {
-                                    let translated = try await TranslatorService.translate(prepared, settings: translationSettings)
-                                    Log.write("translated \(translationSettings.pairLabel) backend=\(translationSettings.backend.rawValue) chars=\(translated.count)")
-                                    await MainActor.run {
-                                        self.finishInsertion(
-                                            text: translated,
-                                            duration: duration,
-                                            originalText: prepared,
-                                            translationPair: translationSettings.pairLabel,
-                                            warningMessage: nil
-                                        )
-                                    }
-                                } catch {
-                                    let nsError = error as NSError
-                                    Log.write("translation failed: \(nsError.domain)#\(nsError.code) \(nsError.localizedDescription)")
-                                    await MainActor.run {
-                                        let shortError = (error as? TranslatorError).map { _ in error.localizedDescription } ?? L10n.tr("overlay.translation_error")
-                                        self.finishInsertion(
-                                            text: prepared,
-                                            duration: duration,
-                                            originalText: nil,
-                                            translationPair: nil,
-                                            warningMessage: shortError
-                                        )
-                                    }
+                    if shouldTranslate {
+                        Task {
+                            do {
+                                let translated = try await TranslatorService.translate(prepared, settings: translationSettings)
+                                Log.write("translated \(translationSettings.pairLabel) backend=\(translationSettings.backend.rawValue) chars=\(translated.count)")
+                                await MainActor.run {
+                                    self.finishInsertion(
+                                        text: translated,
+                                        duration: duration,
+                                        originalText: prepared,
+                                        translationPair: translationSettings.pairLabel,
+                                        warningMessage: nil
+                                    )
+                                }
+                            } catch {
+                                let nsError = error as NSError
+                                Log.write("translation failed: \(nsError.domain)#\(nsError.code) \(nsError.localizedDescription)")
+                                await MainActor.run {
+                                    let shortError = (error as? TranslatorError).map { _ in error.localizedDescription } ?? L10n.tr("overlay.translation_error")
+                                    self.finishInsertion(
+                                        text: prepared,
+                                        duration: duration,
+                                        originalText: nil,
+                                        translationPair: nil,
+                                        warningMessage: shortError
+                                    )
                                 }
                             }
-                        } else {
-                            self.finishInsertion(
-                                text: prepared,
-                                duration: duration,
-                                originalText: nil,
-                                translationPair: nil,
-                                warningMessage: nil
-                            )
                         }
-                    case .failure(let error):
-                        print("Ruspher: transcription failed: \(error)")
-                        self.phase = .idle
-                        self.overlay.model.translationBadge = nil
-                        self.overlay.message(L10n.tr("overlay.error"), autoHide: 2.2)
+                    } else {
+                        self.finishInsertion(
+                            text: prepared,
+                            duration: duration,
+                            originalText: nil,
+                            translationPair: nil,
+                            warningMessage: nil
+                        )
                     }
+                case .failure(let error):
+                    print("Ruspher: transcription failed: \(error)")
+                    self.phase = .idle
+                    self.overlay.model.translationBadge = nil
+                    self.overlay.message(L10n.tr("overlay.error"), autoHide: 2.2)
                 }
             }
         }
@@ -762,6 +967,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         warningMessage: String?
     ) {
         lastTranscript = final
+        lastOriginalTranscript = originalText ?? final
         history.add(
             text: final,
             appName: recordingAppName,
@@ -784,10 +990,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 TextInserter.copyToClipboard(final)
                 self.overlay.message(L10n.tr("overlay.clipboard_fallback"), autoHide: 2.5)
                 self.phase = .idle
+                self.refreshMenu()
                 return
             }
 
             self.phase = .idle
+            self.refreshMenu()
             if let warningMessage {
                 self.overlay.message(warningMessage, autoHide: 3.0)
             } else if self.hitRecordingLimit {
