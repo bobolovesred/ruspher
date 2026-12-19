@@ -8,6 +8,10 @@
 Всё работает на Apple Silicon через Metal. Без облака, аккаунтов и подписок.
 
 <p>
+  <strong>Русский</strong> · <a href="README.en.md">English</a>
+</p>
+
+<p>
   <img src="https://img.shields.io/badge/macOS-14%2B-111111?style=flat-square&logo=apple" alt="macOS 14+">
   <img src="https://img.shields.io/badge/Apple%20Silicon-Metal-5E4AE3?style=flat-square" alt="Apple Silicon Metal">
   <img src="https://img.shields.io/badge/Swift-5.9-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 5.9">
