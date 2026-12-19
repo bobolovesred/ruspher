@@ -34,8 +34,16 @@
 
 ## Демо
 
+**Обычная диктовка** (`Правый ⌥`):
+
 <p align="center">
-  <img src="docs/demo.gif" width="100%" alt="Демонстрация работы Ruspher">
+  <img src="docs/demo.gif" width="100%" alt="Демонстрация диктовки Ruspher">
+</p>
+
+**Режим переводчика** (`Правый ⌥ + ⇧`, `RU → EN` офлайн через Apple Translation):
+
+<p align="center">
+  <img src="docs/demo-translate.gif" width="100%" alt="Демонстрация режима переводчика Ruspher">
 </p>
 
 ## Возможности

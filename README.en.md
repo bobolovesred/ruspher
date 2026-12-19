@@ -34,8 +34,16 @@ Built-in macOS dictation struggles with Russian and technical vocabulary, while 
 
 ## Demo
 
+**Dictation** (`Right ⌥`):
+
 <p align="center">
   <img src="docs/demo.gif" width="100%" alt="Ruspher dictation demo">
+</p>
+
+**Translator mode** (`Right ⌥ + ⇧`, offline `RU → EN` via Apple Translation):
+
+<p align="center">
+  <img src="docs/demo-translate.gif" width="100%" alt="Ruspher translator mode demo">
 </p>
 
 ## Features
