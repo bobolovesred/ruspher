@@ -1,5 +1,8 @@
 // swift-tools-version: 5.9
+import Foundation
 import PackageDescription
+
+let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
 
 let package = Package(
     name: "Ruspher",
@@ -13,10 +16,22 @@ let package = Package(
         )
     ],
     targets: [
+        .target(
+            name: "CTinyASR",
+            path: "Vendor/TinyASR",
+            sources: ["src/bridge.c"],
+            publicHeadersPath: "include",
+            linkerSettings: [
+                .linkedLibrary("tinyasr"),
+                .linkedLibrary("z"),
+                .unsafeFlags(["-L\(packageDir)/Vendor/TinyASR/lib"])
+            ]
+        ),
         .executableTarget(
             name: "Ruspher",
             dependencies: [
-                .product(name: "TranscribeCpp", package: "transcribe-cpp-swift")
+                .product(name: "TranscribeCpp", package: "transcribe-cpp-swift"),
+                "CTinyASR"
             ],
             path: "Sources/Ruspher"
         ),

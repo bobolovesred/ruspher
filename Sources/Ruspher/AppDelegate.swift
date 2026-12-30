@@ -2,7 +2,6 @@ import AppKit
 import AVFoundation
 import Combine
 import SwiftUI
-import UniformTypeIdentifiers
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let state = AppState()
@@ -14,13 +13,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let hotkey = HotkeyMonitor()
     private let globalHotkey = GlobalHotkey()
     private lazy var quickHistory = QuickHistoryController(history: history)
-    private lazy var models = ModelCoordinator(
+    private lazy var scratchpad = ScratchpadController()
+    private lazy var models: ModelCoordinator = ModelCoordinator(
         state: state,
         engine: engine,
         overlay: overlay,
-        canSwitchModel: { [weak self] in self?.phase == .idle },
+        canSwitchModel: { [weak self] in self?.dictation.phase == .idle },
         onMenuRefresh: { [weak self] in self?.refreshMenu() },
         onFirstRunReady: { [weak self] in self?.showFirstRunHintIfNeeded() }
+    )
+    private lazy var dictation: DictationCoordinator = DictationCoordinator(
+        state: state,
+        history: history,
+        recorder: recorder,
+        ducker: ducker,
+        engine: engine,
+        overlay: overlay,
+        hotkey: hotkey,
+        models: models,
+        onMenuRefresh: { [weak self] in self?.refreshMenu() },
+        onOpenSettings: { [weak self] section in
+            guard let self else { return }
+            self.state.settingsSection = section
+            self.showSettings()
+        },
+        isQuickHistoryVisible: { [weak self] in self?.quickHistory.isVisible ?? false },
+        hideQuickHistory: { [weak self] in self?.quickHistory.hide(restoreFocus: false) }
     )
 
     private var statusItem: NSStatusItem?
@@ -35,34 +53,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var retranscribeLastItem: NSMenuItem?
     private var retranscribeSubmenu: NSMenu?
     private var transcribeFileItem: NSMenuItem?
+    private var recoverItem: NSMenuItem?
+    private var recoverSeparatorItem: NSMenuItem?
     private var settingsWindow: NSWindow?
     private var onboardingWindow: NSWindow?
     private var permissionTimer: Timer?
     private var previewTimer: Timer?
     private var cancellables: Set<AnyCancellable> = []
-
-    private struct LastAudioCapture {
-        let samples16k: [Float]
-        let duration: TimeInterval
-        let appName: String
-    }
-
-    private var lastTranscript: String = ""
-    private var lastOriginalTranscript: String = ""
-    private var lastAudioCapture: LastAudioCapture?
-    private var lastAudioExpiryWork: DispatchWorkItem?
-    private var memoryPressureSource: DispatchSourceMemoryPressure?
-    private static let lastAudioRetentionSeconds: TimeInterval = 15 * 60
-    private var recordingAppName = "—"
-    private var recordingStartedAt: Date?
-    private var recordingLimitWork: DispatchWorkItem?
-    private var silenceHintWork: DispatchWorkItem?
-    private var heardVoiceInRecording = false
-    private var hitRecordingLimit = false
-    private var dictationTranslateMode = false
-
-    private enum Phase { case idle, recording, transcribing }
-    private var phase: Phase = .idle
 
     // MARK: - Lifecycle
 
@@ -77,9 +74,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         setupStatusItem()
         setupQuickHistory()
+        setupScratchpad()
         setupHotkey()
-        setupRecorder()
-        setupMemoryPressureHandler()
+        dictation.setupRecorder()
+        dictation.setupMemoryPressureHandler()
         requestPermissions()
         startPermissionPolling()
         models.prepareModel()
@@ -103,10 +101,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             toggleDictation()
         case "translate":
             toggleTranslateDictation()
+        case "command", "edit":
+            toggleCommandMode()
         case "paste-last", "paste":
             pasteLastTranscript()
         case "history", "quick-history":
             toggleQuickHistory()
+        case "scratchpad", "note":
+            toggleScratchpad()
         case "settings":
             openSettings()
         case "stats":
@@ -118,34 +120,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         default:
             Log.write("url action ignored: \(action)")
         }
-    }
-
-    private func setupMemoryPressureHandler() {
-        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
-        source.setEventHandler { [weak self] in
-            self?.clearLastAudioCapture()
-            Log.write("memory pressure: cleared cached audio clip")
-        }
-        source.resume()
-        memoryPressureSource = source
-    }
-
-    private func retainLastAudioCapture(_ capture: LastAudioCapture) {
-        lastAudioCapture = capture
-        lastAudioExpiryWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            self?.clearLastAudioCapture()
-        }
-        lastAudioExpiryWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.lastAudioRetentionSeconds, execute: work)
-    }
-
-    private func clearLastAudioCapture() {
-        lastAudioExpiryWork?.cancel()
-        lastAudioExpiryWork = nil
-        guard lastAudioCapture != nil else { return }
-        lastAudioCapture = nil
-        refreshMenu()
     }
 
     private var isPreviewing: Bool {
@@ -215,6 +189,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(updateSep)
         updateSeparatorItem = updateSep
 
+        let recoverMenuItem = NSMenuItem(
+            title: L10n.tr("menu.recover_last"),
+            action: #selector(recoverLastRecording),
+            keyEquivalent: ""
+        )
+        recoverMenuItem.image = menuSymbol("arrow.counterclockwise.circle.fill")
+        recoverMenuItem.target = self
+        recoverMenuItem.isHidden = !dictation.hasPendingRecovery
+        menu.addItem(recoverMenuItem)
+        recoverItem = recoverMenuItem
+
+        let recoverSep = NSMenuItem.separator()
+        recoverSep.isHidden = !dictation.hasPendingRecovery
+        menu.addItem(recoverSep)
+        recoverSeparatorItem = recoverSep
+
         let dictate = NSMenuItem(title: L10n.tr("menu.dictate"), action: #selector(toggleDictation), keyEquivalent: " ")
         dictate.keyEquivalentModifierMask = [.control, .option]
         dictate.image = menuSymbol("mic.fill")
@@ -232,6 +222,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(translateItem)
         translateDictateItem = translateItem
 
+        let commandItem = NSMenuItem(
+            title: L10n.tr("menu.command_mode"),
+            action: #selector(toggleCommandMode),
+            keyEquivalent: "e"
+        )
+        commandItem.keyEquivalentModifierMask = [.control, .option]
+        commandItem.image = menuSymbol("wand.and.stars")
+        commandItem.target = self
+        menu.addItem(commandItem)
+
         let pasteLast = NSMenuItem(title: L10n.tr("menu.paste_last"), action: #selector(pasteLastTranscript), keyEquivalent: "v")
         pasteLast.keyEquivalentModifierMask = [.control, .option]
         pasteLast.image = menuSymbol("text.insert")
@@ -245,6 +245,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         quickHistoryItem.image = menuSymbol("bolt.fill")
         quickHistoryItem.target = self
         menu.addItem(quickHistoryItem)
+
+        let scratchpadItem = NSMenuItem(title: L10n.tr("menu.scratchpad"), action: #selector(toggleScratchpad), keyEquivalent: "n")
+        scratchpadItem.keyEquivalentModifierMask = [.control, .option]
+        scratchpadItem.image = menuSymbol("note.text")
+        scratchpadItem.target = self
+        menu.addItem(scratchpadItem)
 
         menu.addItem(.separator())
 
@@ -368,42 +374,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         hotkey.onPress = { [weak self] in
             Log.write("hotkey press")
-            self?.beginDictation(translate: false)
+            self?.dictation.beginDictation(translate: false)
         }
         hotkey.onTranslatePress = { [weak self] in
             guard let self else { return }
             Log.write("hotkey press [translate]")
             if self.state.translatorEnabled {
-                self.beginDictation(translate: true)
+                self.dictation.beginDictation(translate: true)
             } else {
                 self.overlay.message(L10n.tr("overlay.translator_disabled"), autoHide: 1.6)
             }
         }
         hotkey.onUpgradeToTranslate = { [weak self] in
-            guard let self, self.phase == .recording, !self.dictationTranslateMode, self.state.translatorEnabled else { return }
-            self.dictationTranslateMode = true
-            self.overlay.model.accentHex = TranslatorService.accentHex
-            self.overlay.model.translationBadge = self.state.translatorSettings.pairLabel
-            self.haptic(.levelChange)
-            Log.write("upgraded active recording to [translate \(self.state.translatorSettings.pairLabel)]")
+            self?.dictation.handleUpgradeToTranslate()
         }
         hotkey.onRelease = { [weak self] in
             Log.write("hotkey release")
-            self?.endDictation()
+            self?.dictation.endDictation()
         }
         hotkey.onHandsFreeLock = { [weak self] in
-            guard let self, self.phase == .recording else { return }
-            Log.write("hotkey hands-free lock")
-            self.overlay.model.handsFree = true
-            self.overlay.model.recordingStartedAt = self.recordingStartedAt ?? Date()
-            self.haptic(.levelChange)
+            self?.dictation.handleHandsFreeLock()
         }
         hotkey.onChordInterrupt = { [weak self] in
-            guard let self, self.phase == .recording, self.cancelDictation() else { return }
+            guard let self, self.dictation.phase == .recording, self.dictation.cancelDictation() else { return }
             Log.write("hotkey chord interrupt (shortcut passed through)")
         }
         hotkey.onCancel = { [weak self] in
-            guard let self, self.cancelDictation() else { return false }
+            guard let self, self.dictation.cancelDictation(allowDuringTranscription: true) else { return false }
             Log.write("hotkey cancel")
             return true
         }
@@ -425,13 +422,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Log.write("global hotkey ⌃⌥T")
             self?.toggleTranslateDictation()
         }
+        globalHotkey.setHandler(id: GlobalHotkey.commandModeID) { [weak self] in
+            Log.write("global hotkey ⌃⌥E")
+            self?.toggleCommandMode()
+        }
+        globalHotkey.setHandler(id: GlobalHotkey.scratchpadID) { [weak self] in
+            Log.write("global hotkey ⌃⌥N")
+            self?.toggleScratchpad()
+        }
         globalHotkey.register()
+    }
+
+    private func setupScratchpad() {
+        scratchpad.onCopy = { [weak self] text in
+            TextInserter.copyToClipboard(text)
+            self?.overlay.message(L10n.tr("overlay.copied"), autoHide: 1.2)
+        }
+        scratchpad.onInsert = { [weak self] text in
+            self?.dictation.insertTextOrCopy(text)
+        }
     }
 
     private func setupQuickHistory() {
         quickHistory.onInsert = { [weak self] text in
-            guard let self else { return }
-            self.insertTextOrCopy(text)
+            self?.dictation.insertTextOrCopy(text)
         }
         quickHistory.onCopy = { [weak self] text in
             TextInserter.copyToClipboard(text)
@@ -449,27 +463,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.updateMenuItem?.isHidden = false
                 self.updateSeparatorItem?.isHidden = false
             }
-        }
-    }
-
-    private func setupRecorder() {
-        recorder.onLevel = { [weak self] level in
-            guard let self, self.phase == .recording else { return }
-            self.overlay.model.pushLevel(level)
-            if level > 0.04 {
-                self.heardVoiceInRecording = true
-                if self.overlay.model.micSilentWarning {
-                    self.overlay.model.micSilentWarning = false
-                }
-            }
-        }
-        recorder.onError = { [weak self] message in
-            guard let self else { return }
-            self.resetActiveRecordingUI()
-            self.ducker.restore()
-            self.hotkey.resetLock()
-            self.phase = .idle
-            self.overlay.message(message, autoHide: 2.5)
         }
     }
 
@@ -524,7 +517,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    // MARK: - Model
+    // MARK: - Model & Menu
 
     private func showFirstRunHintIfNeeded() {
         let key = "didShowFirstRunHint"
@@ -538,22 +531,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func refreshMenu() {
         let active = state.activeModel
+        let isIdle = (dictation.phase == .idle)
         modelStatusItem?.title = state.modelReady
             ? L10n.tr("menu.model_ready_named", active.name)
             : state.statusText
         modelStatusItem?.image = menuSymbol(state.modelReady ? "checkmark.circle" : "cpu")
-        let hasLastText = !lastTranscript.isEmpty || !history.entries.isEmpty
+        let hasLastText = dictation.hasLastText
         copyLastItem?.isEnabled = hasLastText
         pasteLastItem?.isEnabled = hasLastText
         translateDictateItem?.title = L10n.tr("menu.dictate_translate", state.translatorSettings.pairLabel)
         translateDictateItem?.isHidden = !state.translatorEnabled
         translateLastItem?.title = L10n.tr("menu.translate_last", state.translatorSettings.pairLabel)
         translateLastItem?.isHidden = !state.translatorEnabled
-        translateLastItem?.isEnabled = state.translatorEnabled && phase == .idle && hasLastText
+        translateLastItem?.isEnabled = state.translatorEnabled && isIdle && hasLastText
 
-        let hasAudio = lastAudioCapture != nil
-        retranscribeLastItem?.isEnabled = hasAudio && phase == .idle && !models.isLoadingModel && !state.modelDownloading
-        transcribeFileItem?.isEnabled = state.modelReady && phase == .idle && !models.isLoadingModel && !state.modelDownloading
+        let hasAudio = dictation.hasLastAudio
+        let modelBusy = models.isLoadingModel || state.modelDownloading
+        let showRecover = dictation.hasPendingRecovery && isIdle
+        recoverItem?.isHidden = !dictation.hasPendingRecovery
+        recoverItem?.isEnabled = showRecover && state.modelReady && !modelBusy
+        recoverSeparatorItem?.isHidden = !dictation.hasPendingRecovery
+        retranscribeLastItem?.isEnabled = hasAudio && isIdle && !modelBusy
+        transcribeFileItem?.isEnabled = state.modelReady && isIdle && !modelBusy
         if let retranscribeMenu = retranscribeSubmenu {
             retranscribeMenu.removeAllItems()
             if hasAudio {
@@ -564,7 +563,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     item.representedObject = preset.id
                     item.target = self
                     item.state = isActive ? .on : .off
-                    item.isEnabled = phase == .idle && !models.isLoadingModel && !state.modelDownloading
+                    item.isEnabled = isIdle && !modelBusy
                     retranscribeMenu.addItem(item)
                 }
             } else {
@@ -585,7 +584,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item.representedObject = preset.id
             item.target = self
             item.state = isActive ? .on : .off
-            item.isEnabled = !models.isLoadingModel && !state.modelDownloading
+            item.isEnabled = !modelBusy
             submenu.addItem(item)
         }
 
@@ -596,6 +595,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         manage.target = self
         submenu.addItem(manage)
     }
+
+    // MARK: - Menu Actions
 
     @objc private func selectModelFromMenu(_ sender: NSMenuItem) {
         guard let modelID = sender.representedObject as? String,
@@ -615,571 +616,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func toggleQuickHistory() {
-        guard phase == .idle else { return }
+        guard dictation.phase == .idle else { return }
         quickHistory.toggle()
     }
 
-    @objc private func pasteLastTranscript() {
-        guard phase == .idle else { return }
-        let text = !lastTranscript.isEmpty ? lastTranscript : (history.entries.first?.text ?? "")
-        guard !text.isEmpty else {
-            overlay.message(L10n.tr("overlay.history_empty"), autoHide: 1.4)
-            return
-        }
-        insertTextOrCopy(text)
+    @objc private func toggleScratchpad() {
+        scratchpad.toggle()
     }
 
-    private func insertTextOrCopy(_ text: String) {
-        TextInserter.insertAsync(
-            text,
-            autoSpace: state.autoSpace,
-            smartCase: state.smartCase,
-            protectedTerms: state.protectedCapitalizedTerms
-        ) { [weak self] inserted in
-            guard let self else { return }
-            Log.write("manual insert=\(inserted) axTrusted=\(TextInserter.isAccessibilityTrusted())")
-            if inserted {
-                self.overlay.message(L10n.tr("overlay.inserted"), autoHide: 1.0)
-            } else {
-                TextInserter.copyToClipboard(text)
-                self.overlay.message(L10n.tr("overlay.clipboard_fallback"), autoHide: 2.2)
-            }
-        }
+    @objc private func recoverLastRecording() {
+        dictation.recoverLastRecording()
     }
-
-    @objc private func copyLastTranscript() {
-        let text = !lastTranscript.isEmpty ? lastTranscript : (history.entries.first?.text ?? "")
-        guard !text.isEmpty else { return }
-        TextInserter.copyToClipboard(text)
-        overlay.message(L10n.tr("overlay.copied"), autoHide: 1.2)
-    }
-
-    @objc private func translateLastTranscript() {
-        guard phase == .idle else { return }
-        guard state.translatorEnabled else {
-            overlay.message(L10n.tr("overlay.translator_disabled"), autoHide: 1.8)
-            state.settingsSection = .translator
-            showSettings()
-            return
-        }
-
-        let sourceText: String
-        if !lastOriginalTranscript.isEmpty {
-            sourceText = lastOriginalTranscript
-        } else if !lastTranscript.isEmpty {
-            sourceText = lastTranscript
-        } else if let latest = history.entries.first {
-            sourceText = latest.originalText ?? latest.text
-        } else {
-            overlay.message(L10n.tr("overlay.history_empty"), autoHide: 1.4)
-            return
-        }
-
-        let trimmed = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-
-        let settings = state.translatorSettings
-        let duration = lastAudioCapture?.duration ?? history.entries.first?.duration ?? 0
-        let appName = NSWorkspace.shared.frontmostApplication?.localizedName ?? recordingAppName
-
-        phase = .transcribing
-        refreshMenu()
-        overlay.model.accentHex = TranslatorService.accentHex
-        overlay.model.translationBadge = settings.pairLabel
-        overlay.show(.transcribing, anchor: CaretLocator.caretRect())
-
-        Task {
-            do {
-                let translated = try await TranslatorService.translate(trimmed, settings: settings)
-                Log.write("translate last \(settings.pairLabel) backend=\(settings.backend.rawValue) chars=\(translated.count)")
-                await MainActor.run {
-                    self.recordingAppName = appName
-                    self.finishInsertion(
-                        text: translated,
-                        duration: duration,
-                        originalText: trimmed,
-                        translationPair: settings.pairLabel,
-                        warningMessage: nil
-                    )
-                }
-            } catch {
-                let nsError = error as NSError
-                Log.write("translate last failed: \(nsError.domain)#\(nsError.code) \(nsError.localizedDescription)")
-                await MainActor.run {
-                    self.phase = .idle
-                    self.overlay.model.translationBadge = nil
-                    self.refreshMenu()
-                    let message = (error as? TranslatorError).map { _ in error.localizedDescription } ?? L10n.tr("overlay.translation_error")
-                    self.overlay.message(message, autoHide: 2.8)
-                }
-            }
-        }
-    }
-
-    @objc private func retranscribeLastWithModel(_ sender: NSMenuItem) {
-        guard phase == .idle,
-              let capture = lastAudioCapture,
-              let modelID = sender.representedObject as? String,
-              let preset = state.models.first(where: { $0.id == modelID }),
-              ModelManager.shared.isPresent(preset) else { return }
-
-        let runTranscription = { [weak self] in
-            guard let self else { return }
-            self.phase = .transcribing
-            self.refreshMenu()
-            self.overlay.model.accentHex = preset.accentHex
-            self.overlay.model.translationBadge = nil
-            self.overlay.show(.transcribing, anchor: CaretLocator.caretRect())
-
-            self.engine.transcribe(capture.samples16k) { [weak self] result in
-                guard let self else { return }
-                switch result {
-                case .success(let text):
-                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !trimmed.isEmpty else {
-                        self.phase = .idle
-                        self.refreshMenu()
-                        self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.4)
-                        return
-                    }
-                    let prepared = self.state.applyReplacements(to: trimmed)
-                    Log.write("retranscribed model=\(preset.name) chars=\(prepared.count)")
-                    self.recordingAppName = NSWorkspace.shared.frontmostApplication?.localizedName ?? capture.appName
-                    self.finishInsertion(
-                        text: prepared,
-                        duration: capture.duration,
-                        originalText: nil,
-                        translationPair: nil,
-                        warningMessage: nil
-                    )
-                case .failure(let error):
-                    Log.write("retranscribe failed model=\(preset.name) error=\(error.localizedDescription)")
-                    self.phase = .idle
-                    self.refreshMenu()
-                    self.overlay.message(L10n.tr("overlay.error"), autoHide: 2.2)
-                }
-            }
-        }
-
-        if preset.id == state.activeModelID && state.modelReady {
-            runTranscription()
-        } else {
-            models.selectAndLoadModel(preset, notify: false) { [weak self] ok in
-                guard ok else {
-                    self?.refreshMenu()
-                    return
-                }
-                runTranscription()
-            }
-        }
-    }
-
-    // MARK: - Dictation
 
     @objc private func toggleDictation() {
-        switch phase {
-        case .idle:
-            beginDictation(translate: false)
-        case .recording:
-            endDictation()
-        case .transcribing:
-            break
-        }
+        dictation.toggleDictation()
     }
 
     @objc private func toggleTranslateDictation() {
-        switch phase {
-        case .idle:
-            guard state.translatorEnabled else {
-                overlay.message(L10n.tr("overlay.translator_disabled"), autoHide: 1.8)
-                state.settingsSection = .translator
-                showSettings()
-                return
-            }
-            beginDictation(translate: true)
-        case .recording:
-            endDictation()
-        case .transcribing:
-            break
-        }
+        dictation.toggleTranslateDictation()
     }
 
-    private func beginDictation(translate: Bool = false) {
-        guard phase == .idle else { return }
-
-        guard state.modelReady else {
-            Log.write("begin blocked: modelReady=false modelPresent=\(ModelManager.shared.isModelPresent) engineReady=\(engine.isReady)")
-            if !ModelManager.shared.isModelPresent {
-                overlay.message(L10n.tr("overlay.no_model"), autoHide: 2)
-                state.settingsSection = .models
-                showSettings()
-            } else if !engine.isReady {
-                overlay.message(L10n.tr("common.loading"), autoHide: 1.6)
-                models.loadModel(state.activeModel, notify: false)
-            }
-            return
-        }
-
-        guard state.axTrusted else {
-            Log.write("begin blocked: no accessibility")
-            overlay.message(L10n.tr("overlay.need_access"), autoHide: 2.5)
-            showSettings()
-            return
-        }
-
-        dictationTranslateMode = translate
-        Log.write("begin recording\(translate ? " [translate \(state.translatorSettings.pairLabel)]" : "")")
-        if quickHistory.isVisible {
-            quickHistory.hide(restoreFocus: false)
-        }
-        phase = .recording
-        recordingAppName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "—"
-        let startedAt = Date()
-        recordingStartedAt = startedAt
-        hitRecordingLimit = false
-
-        haptic(.alignment)
-        if state.playSound { NSSound(named: "Pop")?.play() }
-
-        overlay.model.accentHex = translate ? TranslatorService.accentHex : state.activeModel.accentHex
-        overlay.model.translationBadge = translate ? state.translatorSettings.pairLabel : nil
-        overlay.model.micSilentWarning = false
-        overlay.model.handsFree = false
-        overlay.model.recordingStartedAt = startedAt
-        heardVoiceInRecording = false
-        overlay.show(.recording, anchor: CaretLocator.caretRect())
-
-        let shouldDuck = state.duckAudio
-        let startToken = startedAt
-        recorder.start(preferredDeviceUID: state.inputDeviceUID) { [weak self] started in
-            guard let self else { return }
-            if started, self.phase == .recording, self.recordingStartedAt == startToken {
-                if shouldDuck { self.ducker.duck() }
-                self.scheduleRecordingLimit()
-                self.scheduleSilenceHint()
-            } else if !started {
-                self.hotkey.resetLock()
-                if self.phase == .recording, self.recordingStartedAt == startToken {
-                    self.resetActiveRecordingUI()
-                    self.ducker.restore()
-                    self.phase = .idle
-                    if self.overlay.model.state == .recording {
-                        self.overlay.hide()
-                    }
-                }
-            }
-        }
+    @objc private func toggleCommandMode() {
+        dictation.toggleCommandMode()
     }
 
-    private func scheduleSilenceHint() {
-        silenceHintWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.phase == .recording, !self.heardVoiceInRecording else { return }
-            Log.write("mic silence hint shown")
-            self.overlay.model.micSilentWarning = true
-        }
-        silenceHintWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: work)
+    @objc private func pasteLastTranscript() {
+        dictation.pasteLastTranscript()
     }
 
-    private func scheduleRecordingLimit() {
-        recordingLimitWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.phase == .recording else { return }
-            Log.write("recording limit reached (\(Int(AudioRecorder.maxRecordingSeconds)) s)")
-            self.hitRecordingLimit = true
-            self.endDictation()
-        }
-        recordingLimitWork = work
-        DispatchQueue.main.asyncAfter(
-            deadline: .now() + AudioRecorder.maxRecordingSeconds,
-            execute: work
-        )
+    @objc private func copyLastTranscript() {
+        dictation.copyLastTranscript()
     }
 
-    private func endDictation() {
-        guard phase == .recording else { return }
-        phase = .transcribing
-        recordingLimitWork?.cancel()
-        recordingLimitWork = nil
-        silenceHintWork?.cancel()
-        silenceHintWork = nil
-        let shouldTranslate = dictationTranslateMode
-        let translationSettings = state.translatorSettings
-        dictationTranslateMode = false
-
-        overlay.model.micSilentWarning = false
-        overlay.model.handsFree = false
-        overlay.model.recordingStartedAt = nil
-        if !shouldTranslate {
-            overlay.model.translationBadge = nil
-        }
-        hotkey.resetLock()
-        ducker.restore()
-
-        let duration = Date().timeIntervalSince(recordingStartedAt ?? Date())
-        recorder.stop { [weak self] capture in
-            guard let self else { return }
-            Log.write("stop recording samples16k=\(capture.samples16k.count) rate=\(Int(capture.sourceSampleRate)) duration=\(String(format: "%.1f", duration))")
-
-            if let error = capture.error {
-                Log.write("audio resample failed: \(error.localizedDescription)")
-                self.phase = .idle
-                self.overlay.model.translationBadge = nil
-                self.overlay.message(L10n.tr("overlay.mic_error"), autoHide: 2.2)
-                return
-            }
-
-            // Ignore brief taps (< 250 ms), including the first tap of a double-tap.
-            guard capture.durationSeconds > 0.25 else {
-                self.phase = .idle
-                self.overlay.model.translationBadge = nil
-                self.overlay.hide()
-                return
-            }
-
-            let samples = capture.samples16k
-            guard samples.count > 1_600 else {
-                self.phase = .idle
-                self.overlay.model.translationBadge = nil
-                self.overlay.hide()
-                return
-            }
-
-            // Retain the most recent 16 kHz clip in memory for one-click retry / translation.
-            self.retainLastAudioCapture(LastAudioCapture(
-                samples16k: samples,
-                duration: duration,
-                appName: self.recordingAppName
-            ))
-            self.refreshMenu()
-
-            self.haptic(.generic)
-            if self.state.playSound { NSSound(named: "Tink")?.play() }
-            self.overlay.show(.transcribing)
-
-            self.engine.transcribe(samples) { [weak self] result in
-                guard let self else { return }
-                switch result {
-                case .success(let text):
-                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !trimmed.isEmpty else {
-                        self.phase = .idle
-                        self.overlay.model.translationBadge = nil
-                        self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.4)
-                        return
-                    }
-                    let prepared = self.state.applyReplacements(to: trimmed)
-                    Log.write("transcribed chars=\(prepared.count)")
-
-                    if shouldTranslate {
-                        Task {
-                            do {
-                                let translated = try await TranslatorService.translate(prepared, settings: translationSettings)
-                                Log.write("translated \(translationSettings.pairLabel) backend=\(translationSettings.backend.rawValue) chars=\(translated.count)")
-                                await MainActor.run {
-                                    self.finishInsertion(
-                                        text: translated,
-                                        duration: duration,
-                                        originalText: prepared,
-                                        translationPair: translationSettings.pairLabel,
-                                        warningMessage: nil
-                                    )
-                                }
-                            } catch {
-                                let nsError = error as NSError
-                                Log.write("translation failed: \(nsError.domain)#\(nsError.code) \(nsError.localizedDescription)")
-                                await MainActor.run {
-                                    let shortError = (error as? TranslatorError).map { _ in error.localizedDescription } ?? L10n.tr("overlay.translation_error")
-                                    self.finishInsertion(
-                                        text: prepared,
-                                        duration: duration,
-                                        originalText: nil,
-                                        translationPair: nil,
-                                        warningMessage: shortError
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        self.finishInsertion(
-                            text: prepared,
-                            duration: duration,
-                            originalText: nil,
-                            translationPair: nil,
-                            warningMessage: nil
-                        )
-                    }
-                case .failure(let error):
-                    print("Ruspher: transcription failed: \(error)")
-                    self.phase = .idle
-                    self.overlay.model.translationBadge = nil
-                    self.overlay.message(L10n.tr("overlay.error"), autoHide: 2.2)
-                }
-            }
-        }
+    @objc private func translateLastTranscript() {
+        dictation.translateLastTranscript()
     }
 
-    private func finishInsertion(
-        text final: String,
-        duration: TimeInterval,
-        originalText: String?,
-        translationPair: String?,
-        warningMessage: String?
-    ) {
-        lastTranscript = final
-        lastOriginalTranscript = originalText ?? final
-        history.add(
-            text: final,
-            appName: recordingAppName,
-            duration: duration,
-            originalText: originalText,
-            translationPair: translationPair
-        )
-        refreshMenu()
-        overlay.model.translationBadge = nil
-
-        TextInserter.insertAsync(
-            final,
-            autoSpace: state.autoSpace,
-            smartCase: state.smartCase,
-            protectedTerms: state.protectedCapitalizedTerms
-        ) { [weak self] inserted in
-            guard let self else { return }
-            Log.write("inserted=\(inserted) axTrusted=\(TextInserter.isAccessibilityTrusted())")
-            if !inserted {
-                TextInserter.copyToClipboard(final)
-                self.overlay.message(L10n.tr("overlay.clipboard_fallback"), autoHide: 2.5)
-                self.phase = .idle
-                self.refreshMenu()
-                return
-            }
-
-            self.phase = .idle
-            self.refreshMenu()
-            if let warningMessage {
-                self.overlay.message(warningMessage, autoHide: 3.0)
-            } else if self.hitRecordingLimit {
-                let minutes = Int(AudioRecorder.maxRecordingSeconds / 60)
-                self.overlay.message(L10n.tr("overlay.limit_reached", minutes), autoHide: 2.5)
-            } else {
-                self.overlay.hide()
-            }
-        }
-    }
-
-    private func resetActiveRecordingUI() {
-        recordingLimitWork?.cancel()
-        recordingLimitWork = nil
-        silenceHintWork?.cancel()
-        silenceHintWork = nil
-        overlay.model.micSilentWarning = false
-        overlay.model.handsFree = false
-        overlay.model.recordingStartedAt = nil
-        overlay.model.translationBadge = nil
-        dictationTranslateMode = false
+    @objc private func retranscribeLastWithModel(_ sender: NSMenuItem) {
+        guard let modelID = sender.representedObject as? String else { return }
+        dictation.retranscribeLast(withModelID: modelID)
     }
 
     @objc private func transcribeAudioFile() {
-        guard phase == .idle else {
-            overlay.message(L10n.tr("overlay.finish_dictation"), autoHide: 1.8)
-            return
-        }
-        guard state.modelReady else {
-            overlay.message(L10n.tr("overlay.no_model"), autoHide: 2.0)
-            state.settingsSection = .models
-            showSettings()
-            return
-        }
-
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.audio]
-        NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let fileURL = panel.url else { return }
-
-        phase = .transcribing
-        refreshMenu()
-        overlay.model.accentHex = state.activeModel.accentHex
-        overlay.model.translationBadge = nil
-        overlay.show(.transcribing, anchor: nil)
-
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self else { return }
-            do {
-                let samples = try AudioFile.load(url: fileURL)
-                let audioDuration = Double(samples.count) / AudioResampler.targetSampleRate
-                guard !samples.isEmpty else {
-                    DispatchQueue.main.async {
-                        self.phase = .idle
-                        self.refreshMenu()
-                        self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.8)
-                    }
-                    return
-                }
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    self.engine.transcribe(samples) { [weak self] result in
-                        guard let self else { return }
-                        self.phase = .idle
-                        switch result {
-                        case .success(let text):
-                            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !trimmed.isEmpty else {
-                                self.refreshMenu()
-                                self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.6)
-                                return
-                            }
-                            let prepared = self.state.applyReplacements(to: trimmed)
-                            self.lastTranscript = prepared
-                            self.lastOriginalTranscript = prepared
-                            self.history.add(
-                                text: prepared,
-                                appName: fileURL.lastPathComponent,
-                                duration: audioDuration
-                            )
-                            TextInserter.copyToClipboard(prepared)
-                            self.refreshMenu()
-                            self.overlay.message(L10n.tr("overlay.file_transcribed_copied"), autoHide: 2.4)
-                            Log.write("file transcribed name=\(fileURL.lastPathComponent) duration=\(String(format: "%.1f", audioDuration))s chars=\(prepared.count)")
-                        case .failure(let error):
-                            Log.write("file transcription failed: \(error.localizedDescription)")
-                            self.refreshMenu()
-                            self.overlay.message(L10n.tr("overlay.file_transcribe_error"), autoHide: 2.5)
-                        }
-                    }
-                }
-            } catch {
-                Log.write("audio file load failed: \(error.localizedDescription)")
-                DispatchQueue.main.async {
-                    self.phase = .idle
-                    self.refreshMenu()
-                    self.overlay.message(L10n.tr("overlay.file_transcribe_error"), autoHide: 2.5)
-                }
-            }
-        }
+        dictation.transcribeAudioFile()
     }
 
-    @discardableResult
-    private func cancelDictation() -> Bool {
-        guard phase == .recording else { return false }
-        resetActiveRecordingUI()
-        hitRecordingLimit = false
-        hotkey.resetLock()
-        ducker.restore()
-        recorder.cancel()
-        overlay.hide()
-        phase = .idle
-        return true
-    }
-
-    private func haptic(_ pattern: NSHapticFeedbackManager.FeedbackPattern) {
-        NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
-    }
-
-    // MARK: - UI actions
+    // MARK: - UI Windows
 
     @objc private func openSettings() {
         state.settingsSection = .general
@@ -1203,11 +685,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         history.flush()
+        scratchpad.model.flush()
+        dictation.recovery.flush()
         ducker.restoreSync()
     }
 
     @objc private func quit() {
         history.flush()
+        scratchpad.model.flush()
+        dictation.recovery.flush()
         ducker.restoreSync()
         // ggml's Metal teardown asserts in static destructors; exit directly.
         Log.flush()

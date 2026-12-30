@@ -138,7 +138,9 @@ final class HistoryStore: ObservableObject {
     }
 
     func delete(_ id: UUID) {
+        let countBefore = entries.count
         entries.removeAll { $0.id == id }
+        guard entries.count != countBefore else { return }
         saveEntries()
     }
 

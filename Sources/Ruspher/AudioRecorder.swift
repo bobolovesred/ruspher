@@ -17,13 +17,19 @@ final class AudioRecorder {
     }
 
     private let audioQueue = DispatchQueue(label: "dev.ruspher.audio", qos: .userInteractive)
+    private let resamplerQueue = DispatchQueue(label: "dev.ruspher.audio.resample", qos: .userInitiated)
     private var engine: AVAudioEngine?
     private let lock = NSLock()
     private var resampler: StreamingAudioResampler?
     private var nativeRate: Double = 48_000
     private var activeToken: UUID?
+    private var _isRecording = false
 
-    private(set) var isRecording = false
+    var isRecording: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _isRecording
+    }
 
     var onLevel: ((Float) -> Void)?
     var onError: ((String) -> Void)?
@@ -109,15 +115,21 @@ final class AudioRecorder {
 
             input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
                 guard let self else { return }
+                guard let copy = Self.copyBuffer(buffer) else { return }
 
-                var level: Float = 0
-                self.lock.lock()
-                if self.activeToken == token, let resampler = self.resampler {
-                    level = resampler.append(buffer: buffer)
+                self.resamplerQueue.async { [weak self] in
+                    guard let self else { return }
+                    var level: Float?
+                    self.lock.lock()
+                    if self.activeToken == token, let resampler = self.resampler {
+                        level = resampler.append(buffer: copy)
+                    }
+                    self.lock.unlock()
+
+                    if let level {
+                        DispatchQueue.main.async { self.onLevel?(level) }
+                    }
                 }
-                self.lock.unlock()
-
-                DispatchQueue.main.async { self.onLevel?(level) }
             }
 
             engine.prepare()
@@ -141,7 +153,7 @@ final class AudioRecorder {
                 self.engine = engine
                 self.lock.lock()
                 let stillRecording = (self.activeToken == token)
-                self.isRecording = stillRecording
+                self._isRecording = stillRecording
                 self.lock.unlock()
                 if !stillRecording {
                     engine.inputNode.removeTap(onBus: 0)
@@ -169,7 +181,7 @@ final class AudioRecorder {
         lock.lock()
         let wasActive = (activeToken != nil)
         activeToken = nil
-        isRecording = false
+        _isRecording = false
         let fallbackRate = nativeRate
         lock.unlock()
 
@@ -191,29 +203,39 @@ final class AudioRecorder {
                 self.engine = nil
             }
 
-            self.lock.lock()
-            let activeResampler = self.resampler
-            let rate = self.nativeRate
-            self.resampler = nil
-            self.lock.unlock()
-
-            let capture: Capture
-            if let activeResampler {
-                let duration = activeResampler.sourceRate > 0
-                    ? Double(activeResampler.inputFramesProcessed) / activeResampler.sourceRate
-                    : 0
-                do {
-                    let samples = try activeResampler.finish()
-                    capture = Capture(samples16k: samples, sourceSampleRate: rate, durationSeconds: duration, error: nil)
-                } catch {
-                    capture = Capture(samples16k: [], sourceSampleRate: rate, durationSeconds: duration, error: error)
+            // Drain any already-enqueued tap buffers before flushing the resampler.
+            self.resamplerQueue.async { [weak self] in
+                guard let self else {
+                    DispatchQueue.main.async {
+                        completion(Capture(samples16k: [], sourceSampleRate: fallbackRate, durationSeconds: 0, error: nil))
+                    }
+                    return
                 }
-            } else {
-                capture = Capture(samples16k: [], sourceSampleRate: rate, durationSeconds: 0, error: nil)
-            }
 
-            DispatchQueue.main.async {
-                completion(capture)
+                self.lock.lock()
+                let activeResampler = self.resampler
+                let rate = self.nativeRate
+                self.resampler = nil
+                self.lock.unlock()
+
+                let capture: Capture
+                if let activeResampler {
+                    let duration = activeResampler.sourceRate > 0
+                        ? Double(activeResampler.inputFramesProcessed) / activeResampler.sourceRate
+                        : 0
+                    do {
+                        let samples = try activeResampler.finish()
+                        capture = Capture(samples16k: samples, sourceSampleRate: rate, durationSeconds: duration, error: nil)
+                    } catch {
+                        capture = Capture(samples16k: [], sourceSampleRate: rate, durationSeconds: duration, error: error)
+                    }
+                } else {
+                    capture = Capture(samples16k: [], sourceSampleRate: rate, durationSeconds: 0, error: nil)
+                }
+
+                DispatchQueue.main.async {
+                    completion(capture)
+                }
             }
         }
     }
@@ -221,10 +243,14 @@ final class AudioRecorder {
     func cancel() {
         lock.lock()
         activeToken = nil
-        isRecording = false
-        resampler?.reset()
+        _isRecording = false
+        let oldResampler = resampler
         resampler = nil
         lock.unlock()
+
+        resamplerQueue.async {
+            oldResampler?.reset()
+        }
 
         audioQueue.async { [weak self] in
             guard let self, let engine = self.engine else { return }
@@ -236,12 +262,35 @@ final class AudioRecorder {
 
     private func clearTokenIfMatching(_ token: UUID) {
         lock.lock()
+        var oldResampler: StreamingAudioResampler?
         if activeToken == token {
             activeToken = nil
-            isRecording = false
-            resampler?.reset()
+            _isRecording = false
+            oldResampler = resampler
             resampler = nil
         }
         lock.unlock()
+        if let oldResampler {
+            resamplerQueue.async {
+                oldResampler.reset()
+            }
+        }
+    }
+
+    private static func copyBuffer(_ source: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        let frameCount = source.frameLength
+        guard frameCount > 0,
+              let srcChannels = source.floatChannelData,
+              let copy = AVAudioPCMBuffer(pcmFormat: source.format, frameCapacity: frameCount),
+              let dstChannels = copy.floatChannelData else {
+            return nil
+        }
+        copy.frameLength = frameCount
+        let channelCount = Int(source.format.channelCount)
+        let frames = Int(frameCount)
+        for ch in 0..<channelCount {
+            dstChannels[ch].update(from: srcChannels[ch], count: frames)
+        }
+        return copy
     }
 }

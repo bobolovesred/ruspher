@@ -144,11 +144,19 @@ final class CrystalRenderer: NSObject, MTKViewDelegate {
         self.reducedMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
         let started = CACurrentMediaTime()
-        let source = try CrystalShaderSource.load()
-        let options = MTLCompileOptions()
-        options.languageVersion = .version3_0
-        options.fastMathEnabled = true
-        let library = try device.makeLibrary(source: source, options: options)
+        let library: MTLLibrary
+        if let metallibURL = Bundle.main.url(forResource: "Crystal", withExtension: "metallib", subdirectory: "Shaders")
+            ?? Bundle.main.url(forResource: "Crystal", withExtension: "metallib"),
+           let precompiled = try? device.makeLibrary(URL: metallibURL) {
+            library = precompiled
+            Log.write("metal: loaded precompiled Crystal.metallib")
+        } else {
+            let source = try CrystalShaderSource.load()
+            let options = MTLCompileOptions()
+            options.languageVersion = .version3_0
+            options.fastMathEnabled = true
+            library = try device.makeLibrary(source: source, options: options)
+        }
 
         self.fieldPipeline = try Self.makePipeline(
             device: device,

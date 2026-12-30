@@ -62,6 +62,7 @@
 | Модель | Языки и особенности | Квантование | Размер |
 | :--- | :--- | :---: | :---: |
 | **GigaAM-v4** *(по умолчанию)* | Русский, пунктуация и регистр · Sber | `Q8_0` | 243 МБ |
+| **TinyASR RU · EN · UK** | RU + EN + UK, автоопределение языка, пунктуация · Telegram | `INT4` | 40 МБ |
 | **Parakeet TDT v3** | RU, EN + 25 языков, очень быстрая · NVIDIA | `Q8_0` | 705 МБ |
 | **Whisper Large v3 Turbo** | 99 языков, высокая точность · OpenAI | `Q5_K_M` | 591 МБ |
 | **Whisper Small** | 99 языков, компактная · OpenAI | `Q8_0` | 257 МБ |
@@ -138,10 +139,11 @@ swift test
 
 ## Лицензии
 
-Код **Ruspher** распространяется под лицензией [MIT](LICENSE).
+Код **Ruspher** распространяется под лицензией [MIT](LICENSE). Встроенный движок **TinyASR** распространяется под GPL-3.0 — при распространении сборок с ним учитывайте требования GPL-3.0.
 
 Используемые компоненты и модели:
 - [transcribe.cpp](https://github.com/Beingpax/Transcribe-cpp-swift) (`TranscribeCpp`) — MIT
+- [TinyASR](https://github.com/dkaraush/tinyasr) и модель `en-ru-uk` © Telegram Messenger — GPL-3.0 ([лицензия](Resources/ThirdParty/TINYASR_LICENSE.md))
 - **GigaAM-v4** © Sber — MIT
 - **Parakeet TDT v3** © NVIDIA — CC BY 4.0
 - **Whisper** © OpenAI — MIT / Apache 2.0

@@ -89,12 +89,13 @@ enum AppleTranslationPackStatus: Equatable {
     case unavailableOS
 }
 
-enum TranslatorError: LocalizedError {
+enum TranslatorError: LocalizedError, Equatable {
     case sameLanguage
     case unavailableOS
     case packNotInstalled(String)
     case unsupportedPair(String)
     case invalidEndpoint
+    case missingModel
     case httpStatus(Int, String)
     case emptyResponse
 
@@ -110,6 +111,8 @@ enum TranslatorError: LocalizedError {
             return L10n.tr("translator.error.unsupported_pair", pair)
         case .invalidEndpoint:
             return L10n.tr("translator.error.invalid_endpoint")
+        case .missingModel:
+            return L10n.tr("translator.error.missing_model")
         case .httpStatus(let code, let detail):
             return detail.isEmpty ? L10n.tr("translator.error.http_status", code) : "HTTP \(code): \(detail)"
         case .emptyResponse:
@@ -120,6 +123,7 @@ enum TranslatorError: LocalizedError {
 
 enum TranslatorService {
     static let accentHex: UInt32 = 0xF5C542
+    static let commandAccentHex: UInt32 = 0x22D3EE
 
     static func checkApplePackStatus(
         from source: TranslationLanguage,
@@ -224,8 +228,118 @@ enum TranslatorService {
         let choices: [Choice]
     }
 
+    /// Polishes raw dictated speech using the configured OpenAI-compatible LLM
+    /// (removing filler words, resolving mid-sentence self-corrections, and matching style).
+    static func polishText(
+        _ text: String,
+        level: PolishLevel,
+        style: PolishStyle,
+        appName: String?,
+        settings: TranslatorSettings
+    ) async throws -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, level != .off else { return trimmed }
+
+        let levelInstruction: String
+        switch level {
+        case .off:
+            return trimmed
+        case .light:
+            levelInstruction = """
+            Remove only obvious filler words (e.g. "um", "uh", "like", "э-э", "эм", "ну типа", "короче"), \
+            resolve clear self-corrections (e.g. "at 3, no 4" -> "at 4", "в три, ой, в четыре" -> "в четыре"), \
+            and fix punctuation and capitalization. Keep the speaker's exact wording and phrasing otherwise.
+            """
+        case .clean:
+            levelInstruction = """
+            Remove filler words, resolve self-corrections, fix grammar, punctuation, and awkward phrasing \
+            so the text reads smoothly and naturally without changing the speaker's meaning or facts. \
+            Keep concise sentences; use bullet points only if the text clearly lists multiple items.
+            """
+        }
+
+        let appContext = (appName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
+            $0.isEmpty || $0 == "—" ? nil : "Target app: \($0)."
+        } ?? ""
+
+        let systemPrompt = """
+        You are a careful dictation post-processor. \(levelInstruction) \(style.promptHint) \(appContext)
+        Output ONLY the cleaned text in the SAME language as the input. Do not add explanations, quotes, greetings, or answer any question in the text.
+        """
+
+        return try await completeChat(
+            systemPrompt: systemPrompt,
+            userPrompt: trimmed,
+            temperature: level == .light ? 0.1 : 0.25,
+            settings: settings
+        )
+    }
+
+    /// Executes a spoken editing command on `selectedText` (or answers/drafts when empty)
+    /// using the configured OpenAI-compatible LLM endpoint (Ollama / LM Studio / remote).
+    static func runCommand(
+        instruction: String,
+        selectedText: String?,
+        settings: TranslatorSettings
+    ) async throws -> String {
+        let trimmedInstruction = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedInstruction.isEmpty else { throw TranslatorError.emptyResponse }
+
+        let target = selectedText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasSelection = (target?.isEmpty == false)
+
+        let systemPrompt: String
+        let userPrompt: String
+        if hasSelection, let target {
+            systemPrompt = """
+            You are a precise inline text editor. Apply the user's instruction to the provided text. \
+            Output ONLY the edited text — no explanations, no commentary, no surrounding quotes or markdown fences unless requested. \
+            Preserve the original language unless the instruction explicitly asks to translate.
+            """
+            userPrompt = """
+            Instruction: \(trimmedInstruction)
+
+            Text:
+            \(target)
+            """
+        } else {
+            systemPrompt = """
+            You are a concise inline writing assistant. Fulfill the user's spoken request directly. \
+            Output ONLY the resulting text or answer — no preamble, no filler, no meta-commentary. \
+            Respond in the same language as the request unless asked otherwise.
+            """
+            userPrompt = trimmedInstruction
+        }
+
+        return try await completeChat(
+            systemPrompt: systemPrompt,
+            userPrompt: userPrompt,
+            temperature: hasSelection ? 0.2 : 0.4,
+            settings: settings
+        )
+    }
+
     private static func translateWithOpenAICompatible(
         _ text: String,
+        settings: TranslatorSettings
+    ) async throws -> String {
+        let prompt = """
+        Translate the following text from \(settings.source.englishName) to \(settings.target.englishName). Output ONLY the translated text without explanations, notes, or surrounding quotes.
+
+        \(text)
+        """
+        return try await completeChat(
+            systemPrompt: nil,
+            userPrompt: prompt,
+            temperature: 0.1,
+            settings: settings
+        )
+    }
+
+    private static func completeChat(
+        systemPrompt: String?,
+        userPrompt: String,
+        temperature: Double,
         settings: TranslatorSettings
     ) async throws -> String {
         let rawURL = settings.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -237,7 +351,7 @@ enum TranslatorService {
 
         let modelName = settings.model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !modelName.isEmpty else {
-            throw TranslatorError.failedModelMissing
+            throw TranslatorError.missingModel
         }
 
         var request = URLRequest(url: url)
@@ -249,18 +363,16 @@ enum TranslatorService {
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
 
-        let prompt = """
-        Translate the following text from \(settings.source.englishName) to \(settings.target.englishName). Output ONLY the translated text without explanations, notes, or surrounding quotes.
-
-        \(text)
-        """
+        var messages: [ChatRequest.Message] = []
+        if let systemPrompt, !systemPrompt.isEmpty {
+            messages.append(.init(role: "system", content: systemPrompt))
+        }
+        messages.append(.init(role: "user", content: userPrompt))
 
         let payload = ChatRequest(
             model: modelName,
-            messages: [
-                .init(role: "user", content: prompt)
-            ],
-            temperature: 0.1,
+            messages: messages,
+            temperature: temperature,
             stream: false
         )
         request.httpBody = try JSONEncoder().encode(payload)
@@ -315,11 +427,5 @@ enum TranslatorService {
         }
         result = result.trimmingCharacters(in: .whitespacesAndNewlines)
         return result
-    }
-}
-
-private extension TranslatorError {
-    static var failedModelMissing: TranslatorError {
-        .httpStatus(0, L10n.tr("translator.error.missing_model"))
     }
 }

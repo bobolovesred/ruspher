@@ -85,6 +85,7 @@
 "model.import.prompt" = "Choose";
 "model.import.invalid_ext" = "Only .gguf and .bin files are supported";
 "model.subtitle.gigaam" = "Russian · Sber · punctuation & casing";
+"model.subtitle.tinyasr" = "Russian + EN/UK · Telegram · compact";
 "model.subtitle.parakeet" = "RU + EN + 25 languages · NVIDIA · fast";
 "model.subtitle.whisper_turbo" = "99 languages · OpenAI · high accuracy";
 "model.subtitle.whisper_small" = "99 languages · OpenAI · compact";
@@ -180,7 +181,7 @@
 "dict.title" = "Dictionary";
 "dict.subtitle" = "Automatic term corrections after transcription";
 "dict.rules.title" = "Replacement rules";
-"dict.rules.footer" = "Example: «гитхаб» → GitHub, «гигаем» → GigaAM. Applied right before inserting text. Supports \\n and \\t.";
+"dict.rules.footer" = "Example: «гитхаб» → GitHub, «my sig» → Best regards,\\nAlex. Supports \\n, \\t, {date}, {iso_date}, {time}, {datetime}, and {clipboard}.";
 "dict.from_placeholder" = "spoken";
 "dict.to_placeholder" = "written";
 "dict.delete_rule" = "Delete rule";
@@ -322,3 +323,43 @@
 "fmt.minutes_seconds" = "%d min %d s";
 "fmt.hours" = "%d h";
 "fmt.hours_minutes" = "%d h %d m";
+
+/* Command Mode */
+"menu.command_mode" = "Command Mode (LLM)";
+"general.hotkeys.command_mode" = "Command mode (edit selection / ask LLM)";
+"overlay.command_edit" = "Edit selection";
+"overlay.command_ask" = "Ask LLM";
+"overlay.command_running" = "Thinking…";
+"overlay.command_error" = "Command failed — check LLM endpoint in Translator";
+
+/* Smart Polish & Per-App Profiles */
+"polish.title" = "Smart Polish (LLM)";
+"polish.footer" = "Uses the OpenAI-compatible endpoint from Translator (Ollama / LM Studio) to strip filler words and resolve self-corrections. Falls back to raw text on error.";
+"polish.level.label" = "Cleanup";
+"polish.level.off" = "Off";
+"polish.level.light" = "Light";
+"polish.level.clean" = "Clean";
+"polish.style.label" = "Tone";
+"polish.style.auto" = "Auto";
+"polish.style.casual" = "Casual";
+"polish.style.work" = "Work";
+"polish.style.email" = "Email";
+"overlay.polish_fallback" = "LLM unavailable — inserted raw text";
+"profiles.title" = "App Profiles";
+"profiles.footer" = "Override cleanup level, tone, auto-spacing, and trailing period per app (matched by bundle ID).";
+"profiles.empty" = "No app profiles yet. Add starters or pick a running app.";
+"profiles.add_starters" = "Add Starters";
+"profiles.add_running" = "Add Running App…";
+"profiles.delete" = "Delete profile";
+"profiles.auto_space" = "Auto-space";
+"profiles.strip_period" = "No trailing dot";
+
+/* Scratchpad & Crash Recovery */
+"menu.scratchpad" = "Scratchpad";
+"menu.recover_last" = "Recover Interrupted Recording";
+"general.hotkeys.scratchpad" = "Open scratchpad draft window";
+"scratchpad.title" = "Scratchpad";
+"scratchpad.stats" = "%d words · %d chars";
+"scratchpad.clear" = "Clear";
+"scratchpad.copy" = "Copy";
+"scratchpad.insert" = "Insert";

@@ -8,6 +8,11 @@ enum OverlayState: Equatable {
     case message
 }
 
+enum OverlayBadgeStyle: Equatable {
+    case translation
+    case command
+}
+
 final class OverlayModel: ObservableObject {
     @Published var state: OverlayState = .hidden
     @Published var currentLevel: Float = 0
@@ -17,6 +22,7 @@ final class OverlayModel: ObservableObject {
     @Published var handsFree: Bool = false
     @Published var recordingStartedAt: Date?
     @Published var translationBadge: String?
+    @Published var badgeStyle: OverlayBadgeStyle = .translation
 
     private var previousRawLevel: Float = 0
 
@@ -223,7 +229,13 @@ struct PillView: View {
                     .offset(y: OverlayController.pillSize.height / 2 + 12)
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
             } else if let badge = model.translationBadge, isActive {
-                translationPill(text: model.state == .transcribing ? L10n.tr("overlay.translating") : badge)
+                let label: String = {
+                    guard model.state == .transcribing else { return badge }
+                    return model.badgeStyle == .command
+                        ? L10n.tr("overlay.command_running")
+                        : L10n.tr("overlay.translating")
+                }()
+                translationPill(text: label, style: model.badgeStyle)
                     .offset(y: OverlayController.pillSize.height / 2 + 12)
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
             } else if model.state == .recording && model.handsFree, let startedAt = model.recordingStartedAt {
@@ -325,12 +337,15 @@ struct PillView: View {
         .shadow(color: .black.opacity(0.18), radius: 3, x: 0, y: 1)
     }
 
-    private func translationPill(text: String) -> some View {
-        let gold = Color(red: 0.96, green: 0.77, blue: 0.26)
+    private func translationPill(text: String, style: OverlayBadgeStyle) -> some View {
+        let tint: Color = style == .command
+            ? Color(red: 0.13, green: 0.83, blue: 0.93)
+            : Color(red: 0.96, green: 0.77, blue: 0.26)
+        let icon = style == .command ? "wand.and.stars" : "translate"
         return HStack(spacing: 5) {
-            Image(systemName: "translate")
+            Image(systemName: icon)
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(gold)
+                .foregroundStyle(tint)
             Text(text)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.94))
@@ -349,7 +364,7 @@ struct PillView: View {
         )
         .overlay(
             Capsule(style: .continuous)
-                .strokeBorder(gold.opacity(0.55), lineWidth: 0.8)
+                .strokeBorder(tint.opacity(0.55), lineWidth: 0.8)
         )
         .shadow(color: .black.opacity(0.28), radius: 8, x: 0, y: 3)
     }

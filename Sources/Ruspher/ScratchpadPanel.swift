@@ -1,0 +1,203 @@
+import AppKit
+import SwiftUI
+
+final class ScratchpadModel: ObservableObject {
+    @Published var text: String = "" {
+        didSet {
+            guard isInitialized else { return }
+            scheduleSave()
+        }
+    }
+
+    private let fileURL: URL
+    private let writeQueue = DispatchQueue(label: "dev.ruspher.scratchpad", qos: .utility)
+    private var saveWork: DispatchWorkItem?
+    private var isInitialized = false
+
+    init(directory: URL? = nil) {
+        let baseDirectory: URL
+        if let directory {
+            baseDirectory = directory
+        } else {
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            baseDirectory = appSupport.appendingPathComponent("Ruspher", isDirectory: true)
+        }
+        self.fileURL = baseDirectory.appendingPathComponent("scratchpad.txt")
+        if let loaded = try? String(contentsOf: fileURL, encoding: .utf8) {
+            self.text = loaded
+        }
+        self.isInitialized = true
+    }
+
+    var wordCount: Int {
+        text.split { $0.isWhitespace || $0.isNewline }.count
+    }
+
+    func clear() {
+        text = ""
+    }
+
+    func flush() {
+        saveWork?.cancel()
+        saveWork = nil
+        persist(text)
+        writeQueue.sync {}
+    }
+
+    private func scheduleSave() {
+        saveWork?.cancel()
+        let snapshot = text
+        let work = DispatchWorkItem { [weak self] in
+            self?.persist(snapshot)
+        }
+        saveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
+    private func persist(_ snapshot: String) {
+        let target = fileURL
+        writeQueue.async {
+            try? FileManager.default.createDirectory(
+                at: target.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try? snapshot.write(to: target, atomically: true, encoding: .utf8)
+        }
+    }
+}
+
+/// Lightweight floating draft window (`⌃⌥N`) for dictating thoughts without
+/// hunting for an open text field first.
+final class ScratchpadController: NSObject, NSWindowDelegate {
+    let model = ScratchpadModel()
+    private var panel: NSPanel?
+    private var previousApp: NSRunningApplication?
+
+    var onCopy: ((String) -> Void)?
+    var onInsert: ((String) -> Void)?
+
+    var isVisible: Bool {
+        panel?.isVisible ?? false
+    }
+
+    func toggle() {
+        if isVisible {
+            hide()
+        } else {
+            show()
+        }
+    }
+
+    func show() {
+        let front = NSWorkspace.shared.frontmostApplication
+        if front?.bundleIdentifier != Bundle.main.bundleIdentifier {
+            previousApp = front
+        }
+
+        if panel == nil {
+            let panel = NSPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 460, height: 320),
+                styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .utilityWindow],
+                backing: .buffered,
+                defer: false
+            )
+            panel.title = L10n.tr("scratchpad.title")
+            panel.titlebarAppearsTransparent = true
+            panel.isFloatingPanel = true
+            panel.level = .floating
+            panel.isMovableByWindowBackground = true
+            panel.hidesOnDeactivate = false
+            panel.minSize = NSSize(width: 340, height: 220)
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            panel.isReleasedWhenClosed = false
+            panel.delegate = self
+
+            let view = ScratchpadView(
+                model: model,
+                onCopy: { [weak self] in
+                    guard let self, !self.model.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                    self.onCopy?(self.model.text)
+                },
+                onInsert: { [weak self] in
+                    guard let self else { return }
+                    let text = self.model.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { return }
+                    let target = self.previousApp
+                    self.hide()
+                    if let target {
+                        target.activate(options: [])
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                        self?.onInsert?(text)
+                    }
+                },
+                onClear: { [weak self] in
+                    self?.model.clear()
+                }
+            )
+            panel.contentView = NSHostingView(rootView: view)
+            panel.center()
+            self.panel = panel
+        }
+
+        panel?.title = L10n.tr("scratchpad.title")
+        NSApp.activate(ignoringOtherApps: true)
+        panel?.makeKeyAndOrderFront(nil)
+    }
+
+    func hide() {
+        model.flush()
+        panel?.orderOut(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        model.flush()
+    }
+}
+
+private struct ScratchpadView: View {
+    @ObservedObject var model: ScratchpadModel
+    var onCopy: () -> Void
+    var onInsert: () -> Void
+    var onClear: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TextEditor(text: $model.text)
+                .font(.system(size: 13))
+                .scrollContentBackground(.hidden)
+                .padding(.horizontal, 12)
+                .padding(.top, 28)
+                .padding(.bottom, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Text(L10n.tr("scratchpad.stats", model.wordCount, model.text.count))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+
+                Spacer()
+
+                Button(L10n.tr("scratchpad.clear"), action: onClear)
+                    .controlSize(.small)
+                    .disabled(model.text.isEmpty)
+
+                Button(L10n.tr("scratchpad.copy"), action: onCopy)
+                    .controlSize(.small)
+                    .disabled(model.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                Button(L10n.tr("scratchpad.insert"), action: onInsert)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(model.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(.thinMaterial)
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+}

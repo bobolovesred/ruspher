@@ -1,0 +1,4 @@
+module CTinyASR {
+    umbrella header "tinyasr_wrapper.h"
+    export *
+}

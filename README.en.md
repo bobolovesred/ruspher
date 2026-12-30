@@ -62,6 +62,7 @@ Built-in macOS dictation struggles with Russian and technical vocabulary, while 
 | Model | Languages & notes | Quantization | Size |
 | :--- | :--- | :---: | :---: |
 | **GigaAM-v4** *(default)* | Russian with punctuation & casing · Sber | `Q8_0` | 243 MB |
+| **TinyASR RU · EN · UK** | RU + EN + UK, automatic language ID, punctuation · Telegram | `INT4` | 40 MB |
 | **Parakeet TDT v3** | RU, EN + 25 languages, very fast · NVIDIA | `Q8_0` | 705 MB |
 | **Whisper Large v3 Turbo** | 99 languages, high accuracy · OpenAI | `Q5_K_M` | 591 MB |
 | **Whisper Small** | 99 languages, compact · OpenAI | `Q8_0` | 257 MB |
@@ -141,10 +142,11 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for CLI flags (`--ax-dump`, `--sn
 
 ## License
 
-**Ruspher** is licensed under the [MIT License](LICENSE).
+**Ruspher** is licensed under the [MIT License](LICENSE). The bundled **TinyASR** engine is licensed under GPL-3.0 — keep GPL-3.0 compliance in mind when distributing builds that include it.
 
 Third-party components and models:
 - [transcribe.cpp](https://github.com/Beingpax/Transcribe-cpp-swift) (`TranscribeCpp`) — MIT
+- [TinyASR](https://github.com/dkaraush/tinyasr) and the `en-ru-uk` model © Telegram Messenger — GPL-3.0 ([license](Resources/ThirdParty/TINYASR_LICENSE.md))
 - **GigaAM-v4** © Sber — MIT
 - **Parakeet TDT v3** © NVIDIA — CC BY 4.0
 - **Whisper** © OpenAI — MIT / Apache 2.0

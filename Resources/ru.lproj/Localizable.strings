@@ -85,6 +85,7 @@
 "model.import.prompt" = "Выбрать";
 "model.import.invalid_ext" = "Поддерживаются файлы .gguf и .bin";
 "model.subtitle.gigaam" = "Русский · Sber · пунктуация и регистр";
+"model.subtitle.tinyasr" = "Русский + EN/UK · Telegram · компактная";
 "model.subtitle.parakeet" = "RU + EN + 25 языков · NVIDIA · быстрая";
 "model.subtitle.whisper_turbo" = "99 языков · OpenAI · высокая точность";
 "model.subtitle.whisper_small" = "99 языков · OpenAI · компактная";
@@ -180,7 +181,7 @@
 "dict.title" = "Словарь замен";
 "dict.subtitle" = "Автоматическая поправка терминов после распознавания";
 "dict.rules.title" = "Правила замены";
-"dict.rules.footer" = "Например: «гитхаб» → GitHub, «гигаем» → GigaAM. Срабатывает сразу перед вставкой текста. Поддерживаются \\n и \\t.";
+"dict.rules.footer" = "Например: «гитхаб» → GitHub, «моя подпись» → С уважением,\\nАлекс. Поддерживаются \\n, \\t, {date}, {iso_date}, {time}, {datetime} и {clipboard}.";
 "dict.from_placeholder" = "как слышится";
 "dict.to_placeholder" = "как писать";
 "dict.delete_rule" = "Удалить правило";
@@ -322,3 +323,43 @@
 "fmt.minutes_seconds" = "%d мин %d с";
 "fmt.hours" = "%d ч";
 "fmt.hours_minutes" = "%d ч %d м";
+
+/* Command Mode */
+"menu.command_mode" = "Режим команды (LLM)";
+"general.hotkeys.command_mode" = "Режим команды (правка выделенного / запрос в LLM)";
+"overlay.command_edit" = "Правка текста";
+"overlay.command_ask" = "Запрос в LLM";
+"overlay.command_running" = "Думаю…";
+"overlay.command_error" = "Ошибка команды — проверь LLM в Переводчике";
+
+/* Smart Polish & Per-App Profiles */
+"polish.title" = "Умная очистка текста (LLM)";
+"polish.footer" = "Использует OpenAI-compatible сервер из Переводчика (Ollama / LM Studio): убирает слова-паразиты и самоисправления. При ошибке вставляет исходный текст.";
+"polish.level.label" = "Очистка";
+"polish.level.off" = "Выкл";
+"polish.level.light" = "Лёгкая";
+"polish.level.clean" = "Чистая";
+"polish.style.label" = "Стиль";
+"polish.style.auto" = "Авто";
+"polish.style.casual" = "Чат";
+"polish.style.work" = "Работа";
+"polish.style.email" = "Письмо";
+"overlay.polish_fallback" = "LLM недоступна — вставлен исходный текст";
+"profiles.title" = "Профили по приложениям";
+"profiles.footer" = "Переопределяют уровень очистки, стиль, автопробелы и точку в конце для конкретного приложения (по bundle ID).";
+"profiles.empty" = "Профилей пока нет. Добавь стартовые или выбери открытое приложение.";
+"profiles.add_starters" = "Добавить стартовые";
+"profiles.add_running" = "Добавить приложение…";
+"profiles.delete" = "Удалить профиль";
+"profiles.auto_space" = "Автопробел";
+"profiles.strip_period" = "Без точки в конце";
+
+/* Scratchpad & Crash Recovery */
+"menu.scratchpad" = "Черновик (Scratchpad)";
+"menu.recover_last" = "Восстановить прерванную запись";
+"general.hotkeys.scratchpad" = "Открыть окно черновика (Scratchpad)";
+"scratchpad.title" = "Черновик";
+"scratchpad.stats" = "%d сл · %d симв";
+"scratchpad.clear" = "Очистить";
+"scratchpad.copy" = "Копировать";
+"scratchpad.insert" = "Вставить";

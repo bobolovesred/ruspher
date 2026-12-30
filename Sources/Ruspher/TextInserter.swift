@@ -22,6 +22,8 @@ enum TextInserter {
 
     private static let strategyDefaultsKey = "insertStrategyCache"
     private static let clipboardHintTTL: TimeInterval = 24 * 60 * 60
+    private static let axStrategyTTL: TimeInterval = 30 * 24 * 60 * 60
+    private static let maxCachedStrategies = 200
     private static let cacheLock = NSLock()
     private static var strategyCache: [String: CachedStrategy] = {
         guard let data = UserDefaults.standard.data(forKey: strategyDefaultsKey),
@@ -40,7 +42,8 @@ enum TextInserter {
         cacheLock.lock()
         defer { cacheLock.unlock() }
         guard let entry = strategyCache[key] else { return nil }
-        if entry.strategy == .clipboard, Date().timeIntervalSince(entry.updatedAt) > clipboardHintTTL {
+        let ttl = entry.strategy == .clipboard ? clipboardHintTTL : axStrategyTTL
+        if Date().timeIntervalSince(entry.updatedAt) > ttl {
             strategyCache.removeValue(forKey: key)
             persistStrategyCacheLocked()
             return nil
@@ -59,6 +62,10 @@ enum TextInserter {
             return
         }
         strategyCache[key] = CachedStrategy(strategy: strategy, updatedAt: Date())
+        if strategyCache.count > maxCachedStrategies {
+            let sorted = strategyCache.sorted { $0.value.updatedAt > $1.value.updatedAt }
+            strategyCache = Dictionary(uniqueKeysWithValues: sorted.prefix(maxCachedStrategies).map { ($0.key, $0.value) })
+        }
         persistStrategyCacheLocked()
     }
 
@@ -66,6 +73,38 @@ enum TextInserter {
         if let data = try? JSONEncoder().encode(strategyCache) {
             UserDefaults.standard.set(data, forKey: strategyDefaultsKey)
         }
+    }
+
+    private static let terminalBundleIDs: Set<String> = [
+        "com.apple.Terminal",
+        "com.googlecode.iterm2",
+        "dev.warp.Warp-Stable",
+        "com.mitchellh.ghostty",
+        "net.kovidgoyal.kitty",
+        "co.zeit.hyper",
+        "org.alacritty",
+        "com.github.wez.wezterm"
+    ]
+
+    /// Terminal emulators should not get auto-spaces or smart-lowercasing, which
+    /// can corrupt CLI flags, file paths, and multiline AI terminal prompts.
+    static func isTerminalApp(bundleID: String?) -> Bool {
+        guard let bundleID else { return false }
+        return terminalBundleIDs.contains(bundleID)
+    }
+
+    /// Reads the currently selected text from the focused app via Accessibility
+    /// without touching the clipboard. Returns `nil` when nothing is selected or AX is unavailable.
+    static func readSelectedText() -> String? {
+        guard isAccessibilityTrusted() else { return nil }
+        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        guard let element = focusedElement(pid: frontPID) else { return nil }
+        AXUIElementSetMessagingTimeout(element, 0.4)
+        guard let selected = stringAttribute(element, kAXSelectedTextAttribute as CFString) else {
+            return nil
+        }
+        let trimmed = selected.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : selected
     }
 
     private static let insertQueue = DispatchQueue(label: "dev.ruspher.inserter", qos: .userInteractive)
@@ -99,18 +138,21 @@ enum TextInserter {
         }
 
         let frontApp = FrontAppSnapshot.captureCurrent()
+        let isTerminal = isTerminalApp(bundleID: frontApp.bundleID)
+        let effectiveAutoSpace = isTerminal ? false : autoSpace
+        let effectiveSmartCase = isTerminal ? false : smartCase
         let axOutcome = insertViaAccessibility(
             text,
             frontApp: frontApp,
-            autoSpace: autoSpace,
-            smartCase: smartCase,
+            autoSpace: effectiveAutoSpace,
+            smartCase: effectiveSmartCase,
             protectedTerms: protectedTerms
         )
         return finalizeInsertSync(
             axOutcome: axOutcome,
             frontPID: frontApp.pid,
-            autoSpace: autoSpace,
-            smartCase: smartCase,
+            autoSpace: effectiveAutoSpace,
+            smartCase: effectiveSmartCase,
             protectedTerms: protectedTerms
         )
     }
@@ -137,20 +179,23 @@ enum TextInserter {
             }
 
             let frontApp = FrontAppSnapshot.captureCurrent()
+            let isTerminal = isTerminalApp(bundleID: frontApp.bundleID)
+            let effectiveAutoSpace = isTerminal ? false : autoSpace
+            let effectiveSmartCase = isTerminal ? false : smartCase
             insertQueue.async {
                 let axOutcome = insertViaAccessibility(
                     text,
                     frontApp: frontApp,
-                    autoSpace: autoSpace,
-                    smartCase: smartCase,
+                    autoSpace: effectiveAutoSpace,
+                    smartCase: effectiveSmartCase,
                     protectedTerms: protectedTerms
                 )
                 DispatchQueue.main.async {
                     finalizeInsertAsync(
                         axOutcome: axOutcome,
                         frontPID: frontApp.pid,
-                        autoSpace: autoSpace,
-                        smartCase: smartCase,
+                        autoSpace: effectiveAutoSpace,
+                        smartCase: effectiveSmartCase,
                         protectedTerms: protectedTerms,
                         completion: completion
                     )
@@ -298,12 +343,22 @@ enum TextInserter {
             return text
         }
         for term in protectedTerms where !term.isEmpty {
-            if text.hasPrefix(term) {
+            if matchesProtectedTermPrefix(text, term: term) {
                 return text
             }
         }
 
         return first.lowercased() + text.dropFirst()
+    }
+
+    /// Ensures a protected term like `"Go"` protects `"Go"` and `"Go,"`
+    /// without blocking lowercasing of unrelated words like `"Good"`.
+    private static func matchesProtectedTermPrefix(_ text: String, term: String) -> Bool {
+        guard text.hasPrefix(term) else { return false }
+        let endIndex = text.index(text.startIndex, offsetBy: term.count)
+        guard endIndex < text.endIndex else { return true }
+        let next = text[endIndex]
+        return !(next.isLetter || next.isNumber || next == "_")
     }
 
     static func applyAutoSpace(_ text: String, preceding: Character?, following: Character?) -> String {
@@ -706,11 +761,14 @@ enum TextInserter {
         let restoreClipboard = {
             // Only restore if nothing else touched the pasteboard since our write.
             guard pasteboard.changeCount == ourChangeCount else { return }
-            if saved.items.isEmpty, let savedString {
+            if !saved.items.isEmpty {
+                restore(saved, to: pasteboard)
+            } else if let savedString {
                 pasteboard.clearContents()
                 pasteboard.setString(savedString, forType: .string)
             } else {
-                restore(saved, to: pasteboard)
+                // Clipboard was originally empty; clear our temporary fallback text.
+                pasteboard.clearContents()
             }
         }
 
@@ -740,7 +798,7 @@ enum TextInserter {
     @discardableResult
     private static func postCommandV() -> Bool {
         guard let source = CGEventSource(stateID: .hidSystemState) else { return false }
-        let keyCodeV: CGKeyCode = 0x09
+        let keyCodeV = virtualKeyCodeForPaste() ?? CGKeyCode(kVK_ANSI_V)
         let down = CGEvent(keyboardEventSource: source, virtualKey: keyCodeV, keyDown: true)
         let up = CGEvent(keyboardEventSource: source, virtualKey: keyCodeV, keyDown: false)
         down?.flags = .maskCommand
@@ -748,6 +806,43 @@ enum TextInserter {
         down?.post(tap: .cghidEventTap)
         up?.post(tap: .cghidEventTap)
         return down != nil && up != nil
+    }
+
+    /// Resolves the physical key code mapped to `v` in the active keyboard layout
+    /// so Cmd+V works on non-QWERTY layouts (Dvorak, Colemak) as well as QWERTY/ЙЦУКЕН.
+    private static func virtualKeyCodeForPaste() -> CGKeyCode? {
+        guard let inputSource = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let rawPtr = TISGetInputSourceProperty(inputSource, kTISPropertyUnicodeKeyLayoutData) else {
+            return nil
+        }
+        let layoutData = Unmanaged<CFData>.fromOpaque(rawPtr).takeUnretainedValue() as Data
+        let keyboardType = UInt32(LMGetKbdType())
+        return layoutData.withUnsafeBytes { bytes -> CGKeyCode? in
+            guard let layoutPtr = bytes.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else {
+                return nil
+            }
+            for code in 0..<128 {
+                var deadKeyState: UInt32 = 0
+                var length = 0
+                var chars = [UniChar](repeating: 0, count: 4)
+                let status = UCKeyTranslate(
+                    layoutPtr,
+                    UInt16(code),
+                    UInt16(kUCKeyActionDown),
+                    0,
+                    keyboardType,
+                    UInt32(kUCKeyTranslateNoDeadKeysMask),
+                    &deadKeyState,
+                    chars.count,
+                    &length,
+                    &chars
+                )
+                if status == noErr, length == 1, chars[0] == 0x76 /* 'v' */ {
+                    return CGKeyCode(code)
+                }
+            }
+            return nil
+        }
     }
 
     // MARK: - Attribute helpers

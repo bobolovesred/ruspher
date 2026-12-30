@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import CryptoKit
 import Foundation
@@ -509,5 +510,260 @@ final class RuspherTests: XCTestCase {
         XCTAssertEqual(model.currentLevel, 0.72, accuracy: 0.0001)
         model.resetLevels()
         XCTAssertEqual(model.currentLevel, 0)
+    }
+
+    func testSmartCaseProtectedTermRequiresWordBoundary() {
+        XCTAssertEqual(
+            TextInserter.applySmartCase("Go, let's ship", precedingNonSpace: "а", protectedTerms: ["Go"]),
+            "Go, let's ship"
+        )
+        XCTAssertEqual(
+            TextInserter.applySmartCase("Go", precedingNonSpace: "а", protectedTerms: ["Go"]),
+            "Go"
+        )
+        XCTAssertEqual(
+            TextInserter.applySmartCase("Good morning", precedingNonSpace: "а", protectedTerms: ["Go"]),
+            "good morning"
+        )
+        XCTAssertEqual(
+            TextInserter.applySmartCase("Visual Studio Code", precedingNonSpace: "а", protectedTerms: ["Visual Studio"]),
+            "Visual Studio Code"
+        )
+    }
+
+    func testAudioFileLoadStreamsAndRespectsCancellation() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ruspher-audio-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let wavURL = dir.appendingPathComponent("stereo48k.wav")
+        let sourceRate = 48_000.0
+        let totalFrames = AVAudioFrameCount(48_000) // 1.0 s
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sourceRate, channels: 2, interleaved: false)!
+        do {
+            let file = try AVAudioFile(forWriting: wavURL, settings: format.settings)
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: totalFrames)!
+            buffer.frameLength = totalFrames
+            for i in 0..<Int(totalFrames) {
+                let sample = Float(sin(2.0 * Double.pi * 440.0 * Double(i) / sourceRate) * 0.25)
+                buffer.floatChannelData![0][i] = sample
+                buffer.floatChannelData![1][i] = sample
+            }
+            try file.write(from: buffer)
+        }
+
+        let resampled = try AudioFile.load(url: wavURL)
+        XCTAssertEqual(Double(resampled.count), 16_000.0, accuracy: 200.0)
+
+        let flag = CancellationFlag()
+        flag.cancel()
+        XCTAssertThrowsError(try AudioFile.load(url: wavURL, shouldCancel: { flag.isCancelled })) { error in
+            XCTAssertTrue(error is CancellationError)
+        }
+    }
+
+    func testAudioFileSplitIntoChunksPrefersQuietBoundary() {
+        let sampleRate = 16_000.0
+        var samples = [Float](repeating: 0.5, count: Int(sampleRate * 12))
+        // Carve a silent window between 8.2 s and 8.8 s inside the trailing search tail.
+        let silentStart = Int(sampleRate * 8.2)
+        let silentEnd = Int(sampleRate * 8.8)
+        for i in silentStart..<silentEnd {
+            samples[i] = 0
+        }
+
+        let chunks = AudioFile.splitIntoChunks(
+            samples,
+            sampleRate: sampleRate,
+            maxChunkSeconds: 10,
+            searchTailSeconds: 3
+        )
+        XCTAssertEqual(chunks.count, 2)
+        let splitPoint = chunks[0].count
+        XCTAssertGreaterThanOrEqual(splitPoint, silentStart)
+        XCTAssertLessThanOrEqual(splitPoint, silentEnd)
+    }
+
+    func testTranscriptionEngineOptimalThreadCountIsBounded() {
+        let count = TranscriptionEngine.optimalThreadCount()
+        XCTAssertGreaterThanOrEqual(count, 2)
+        XCTAssertLessThanOrEqual(count, 8)
+    }
+
+    func testImportLocalModelRejectsTinyFile() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ruspher-model-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let tinyURL = dir.appendingPathComponent("tiny.gguf")
+        try (Data("GGUF".utf8) + Data(repeating: 0, count: 60)).write(to: tinyURL)
+
+        let suiteName = "dev.ruspher.modeltests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let manager = ModelManager(defaults: defaults)
+
+        XCTAssertThrowsError(try manager.importLocalModel(from: tinyURL)) { error in
+            guard case ModelManagerError.fileTooSmall = error else {
+                XCTFail("Expected fileTooSmall, got \(error)")
+                return
+            }
+        }
+    }
+
+    func testTranslatorMissingModelUsesDedicatedErrorCase() {
+        let err = TranslatorError.missingModel
+        XCTAssertEqual(err, .missingModel)
+        XCTAssertFalse((err.errorDescription ?? "").isEmpty)
+    }
+
+    func testSnippetPlaceholdersExpandDatesTimeAndClipboardLazily() {
+        var components = DateComponents()
+        components.year = 2026
+        components.month = 12
+        components.day = 18
+        components.hour = 9
+        components.minute = 5
+        let fixedDate = Calendar.current.date(from: components)!
+
+        var clipboardCalls = 0
+        let rules = [
+            Replacement(from: "штамп", to: "{iso_date} {time}"),
+            Replacement(from: "из буфера", to: "Ref: {clipboard}\\nDone: {datetime}")
+        ]
+
+        // Unrelated dictation must not read the clipboard.
+        let untouched = AppState.applyReplacements(
+            rules,
+            to: "привет мир",
+            voiceCommands: false,
+            now: fixedDate,
+            clipboardProvider: {
+                clipboardCalls += 1
+                return "SECRET"
+            }
+        )
+        XCTAssertEqual(untouched, "привет мир")
+        XCTAssertEqual(clipboardCalls, 0)
+
+        let stamped = AppState.applyReplacements(
+            rules,
+            to: "ставлю штамп",
+            voiceCommands: false,
+            now: fixedDate,
+            clipboardProvider: {
+                clipboardCalls += 1
+                return "SECRET"
+            }
+        )
+        XCTAssertEqual(stamped, "ставлю 2026-12-18 09:05")
+        XCTAssertEqual(clipboardCalls, 0)
+
+        let withClip = AppState.applyReplacements(
+            rules,
+            to: "вставь из буфера",
+            voiceCommands: false,
+            now: fixedDate,
+            clipboardProvider: {
+                clipboardCalls += 1
+                return "https://example.com"
+            }
+        )
+        XCTAssertEqual(withClip, "вставь Ref: https://example.com\nDone: 2026-12-18 09:05")
+        XCTAssertEqual(clipboardCalls, 1)
+    }
+
+    func testTextInserterDetectsTerminalBundleIDs() {
+        XCTAssertTrue(TextInserter.isTerminalApp(bundleID: "com.apple.Terminal"))
+        XCTAssertTrue(TextInserter.isTerminalApp(bundleID: "com.googlecode.iterm2"))
+        XCTAssertTrue(TextInserter.isTerminalApp(bundleID: "dev.warp.Warp-Stable"))
+        XCTAssertTrue(TextInserter.isTerminalApp(bundleID: "com.mitchellh.ghostty"))
+        XCTAssertFalse(TextInserter.isTerminalApp(bundleID: "com.apple.Safari"))
+        XCTAssertFalse(TextInserter.isTerminalApp(bundleID: "ru.keepcoder.Telegram"))
+        XCTAssertFalse(TextInserter.isTerminalApp(bundleID: nil))
+    }
+
+    func testGlobalHotkeyIDsAreUnique() {
+        let ids: [UInt32] = [
+            GlobalHotkey.toggleDictationID,
+            GlobalHotkey.pasteLastID,
+            GlobalHotkey.quickHistoryID,
+            GlobalHotkey.translateDictationID,
+            GlobalHotkey.commandModeID,
+            GlobalHotkey.scratchpadID
+        ]
+        XCTAssertEqual(Set(ids).count, ids.count)
+    }
+
+    func testCrashRecoveryStoreSavesLoadsAndClears() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ruspher-recovery-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = CrashRecoveryStore(directory: dir)
+        XCTAssertFalse(store.hasPendingClip)
+
+        let samples: [Float] = [0.1, -0.2, 0.3, -0.4, 0.5]
+        store.save(samples16k: samples, duration: 2.5, appName: "Telegram")
+        store.flush()
+        XCTAssertTrue(store.hasPendingClip)
+
+        let recovered = store.loadPending()
+        XCTAssertNotNil(recovered)
+        XCTAssertEqual(recovered?.metadata.appName, "Telegram")
+        XCTAssertEqual(recovered?.metadata.duration ?? 0, 2.5, accuracy: 0.001)
+        XCTAssertEqual(recovered?.samples16k, samples)
+
+        store.clear()
+        store.flush()
+        XCTAssertFalse(store.hasPendingClip)
+        XCTAssertNil(store.loadPending())
+    }
+
+    func testScratchpadModelPersistsAndCountsWords() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ruspher-scratchpad-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let model = ScratchpadModel(directory: dir)
+        model.text = "Привет мир\nтест"
+        XCTAssertEqual(model.wordCount, 3)
+        model.flush()
+
+        let reloaded = ScratchpadModel(directory: dir)
+        XCTAssertEqual(reloaded.text, "Привет мир\nтест")
+        reloaded.clear()
+        reloaded.flush()
+        XCTAssertEqual(ScratchpadModel(directory: dir).text, "")
+    }
+
+    func testAppProfileTrailingPeriodRule() {
+        XCTAssertEqual(AppProfile.applyTrailingPeriodRule("Привет, как дела.", strip: true), "Привет, как дела")
+        XCTAssertEqual(AppProfile.applyTrailingPeriodRule("Привет, как дела.", strip: false), "Привет, как дела.")
+        XCTAssertEqual(AppProfile.applyTrailingPeriodRule("Ну ладно...", strip: true), "Ну ладно...")
+        XCTAssertEqual(AppProfile.applyTrailingPeriodRule("Первая. Вторая.", strip: true), "Первая. Вторая.")
+        XCTAssertEqual(AppProfile.applyTrailingPeriodRule("Строка 1\nСтрока 2.", strip: true), "Строка 1\nСтрока 2.")
+        XCTAssertEqual(AppProfile.applyTrailingPeriodRule("Круто!", strip: true), "Круто!")
+    }
+
+    func testAppStateProfilesPersistenceAndEffectiveFormatting() {
+        let suiteName = "dev.ruspher.profiletests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let state = AppState(defaults: defaults, secretStore: InMemorySecretStore(), loadInputDevices: false)
+        state.polishLevel = .light
+        state.polishStyle = .work
+
+        let addedFirst = state.addStarterAppProfiles()
+        XCTAssertGreaterThan(addedFirst, 0)
+        XCTAssertEqual(state.addStarterAppProfiles(), 0)
+
+        let telegram = state.effectiveFormatting(for: "ru.keepcoder.Telegram")
+        XCTAssertEqual(telegram.polishStyle, .casual)
+        XCTAssertTrue(telegram.stripTrailingPeriod)
+
+        let unknown = state.effectiveFormatting(for: "com.example.Unknown")
+        XCTAssertEqual(unknown.polishLevel, .light)
+        XCTAssertEqual(unknown.polishStyle, .work)
+        XCTAssertFalse(unknown.stripTrailingPeriod)
     }
 }

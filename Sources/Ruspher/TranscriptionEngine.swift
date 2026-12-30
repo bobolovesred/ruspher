@@ -1,3 +1,4 @@
+import CTinyASR
 import Foundation
 import TranscribeCpp
 
@@ -12,25 +13,103 @@ final class TranscriptionEngine {
 
     private var model: Model?
     private var session: Session?
+    private var tinyModels: OpaquePointer?
+    private var tinyLid: OpaquePointer?
+    private var tinyLanguages: [String] = []
+    private var tinyDefaultLanguage = "ru"
+    private var loadedPath: String?
     private let queue = DispatchQueue(label: "dev.ruspher.asr", qos: .userInitiated)
+    private let stateLock = NSLock()
 
-    private(set) var isReady = false
-    private(set) var limits: ModelLimits?
-    private(set) var loadedArch: String?
-    private(set) var loadedVariant: String?
+    private var _isReady = false
+    private var _limits: ModelLimits?
+    private var _loadedArch: String?
+    private var _loadedVariant: String?
+
+    var isReady: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return _isReady
+    }
+
+    var limits: ModelLimits? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return _limits
+    }
+
+    var loadedArch: String? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return _loadedArch
+    }
+
+    var loadedVariant: String? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return _loadedVariant
+    }
+
+    /// Optimal inference thread count based on Apple Silicon performance cores.
+    static func optimalThreadCount() -> Int {
+        var perfCores: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        if sysctlbyname("hw.perflevel0.physicalcpu", &perfCores, &size, nil, 0) == 0, perfCores > 0 {
+            return max(2, min(8, Int(perfCores)))
+        }
+        return max(2, min(8, ProcessInfo.processInfo.activeProcessorCount))
+    }
+
+    private func setLoadedState(ready: Bool, limits: ModelLimits?, arch: String?, variant: String?, path: String?) {
+        stateLock.lock()
+        _isReady = ready
+        _limits = limits
+        _loadedArch = arch
+        _loadedVariant = variant
+        loadedPath = path
+        stateLock.unlock()
+    }
 
     // MARK: - Loading
 
     private func performLoad(at path: String) throws {
+        stateLock.lock()
+        let previousPath = self.loadedPath
+        stateLock.unlock()
+
         // Release the previous session before its owning model so Metal buffers
         // are freed prior to allocating the replacement model.
-        self.isReady = false
+        setLoadedState(ready: false, limits: nil, arch: nil, variant: nil, path: nil)
         self.session = nil
         self.model = nil
-        self.limits = nil
-        self.loadedArch = nil
-        self.loadedVariant = nil
+        releaseTinyASR()
 
+        do {
+            try loadIntoActiveSession(at: path)
+        } catch {
+            // If switching models fails, attempt to restore the previously working model
+            // so the user isn't left stranded without dictation.
+            if let previousPath, previousPath != path, FileManager.default.fileExists(atPath: previousPath) {
+                Log.write("model load failed; rolling back to previous model")
+                do {
+                    try loadIntoActiveSession(at: previousPath)
+                } catch let rollbackError {
+                    Log.write("model rollback failed: \(rollbackError.localizedDescription)")
+                }
+            }
+            throw error
+        }
+    }
+
+    private func loadIntoActiveSession(at path: String) throws {
+        if path.lowercased().hasSuffix(".tzf") {
+            try loadTinyASRModel(at: path)
+        } else {
+            try loadTranscribeCppModel(at: path)
+        }
+    }
+
+    private func loadTranscribeCppModel(at path: String) throws {
         try? Transcribe.initBackends()
 
         let options: ModelOptions
@@ -49,7 +128,8 @@ final class TranscriptionEngine {
             )
         }
 
-        let session = try model.session(SessionOptions(nThreads: 4))
+        let threads = Self.optimalThreadCount()
+        let session = try model.session(SessionOptions(nThreads: Int32(threads)))
 
         // Warm up Metal kernels so the first real dictation doesn't pay the
         // one-time shader compilation cost.
@@ -68,14 +148,208 @@ final class TranscriptionEngine {
         let sessionLimit = limits.sessionMaxAudioSeconds > 0
             ? String(format: "%.1fs", limits.sessionMaxAudioSeconds)
             : "unbounded"
-        Log.write("model loaded arch=\(model.arch) variant=\(model.variant) limits: model=\(modelLimit) session=\(sessionLimit) longForm=\(limits.supportsLongForm ? "yes" : "no")")
+        Log.write("model loaded arch=\(model.arch) variant=\(model.variant) threads=\(threads) limits: model=\(modelLimit) session=\(sessionLimit) longForm=\(limits.supportsLongForm ? "yes" : "no")")
 
         self.model = model
         self.session = session
-        self.limits = limits
-        self.loadedArch = model.arch
-        self.loadedVariant = model.variant
-        self.isReady = true
+        setLoadedState(ready: true, limits: limits, arch: model.arch, variant: model.variant, path: path)
+    }
+
+    // MARK: - TinyASR backend
+
+    private func tinyASRError(_ message: String, code: Int = 2) -> NSError {
+        NSError(domain: "Ruspher", code: code, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
+    private func releaseTinyASR() {
+        if let lid = tinyLid {
+            tinylid_free(lid)
+            tinyLid = nil
+        }
+        if let models = tinyModels {
+            tinyasr_free(models)
+            tinyModels = nil
+        }
+        tinyLanguages = []
+        tinyDefaultLanguage = "ru"
+    }
+
+    private func loadTinyASRModel(at path: String) throws {
+        let directory = URL(fileURLWithPath: path).deletingLastPathComponent()
+        let vadPath = directory.appendingPathComponent("silero_vad.onnx").path
+        let paraPath = directory.appendingPathComponent("tinypar.tpar").path
+        let lidPath = directory.appendingPathComponent("tinylid.bin").path
+
+        guard FileManager.default.fileExists(atPath: vadPath) else {
+            throw tinyASRError("TinyASR: missing silero_vad.onnx next to \(URL(fileURLWithPath: path).lastPathComponent)")
+        }
+
+        var err = [CChar](repeating: 0, count: 512)
+        guard let models = tinyasr_load_file(path, vadPath, &err, err.count) else {
+            throw tinyASRError("TinyASR: \(String(cString: err))")
+        }
+
+        let threads = UInt32(Self.optimalThreadCount())
+        tinyasr_set_threads(models, threads)
+
+        if FileManager.default.fileExists(atPath: paraPath) {
+            var paraErr = [CChar](repeating: 0, count: 512)
+            if tinyasr_set_para_file(models, paraPath, &paraErr, paraErr.count) != 1 {
+                Log.write("TinyASR: tinypar load failed: \(String(cString: paraErr))")
+            }
+        }
+
+        var lid: OpaquePointer?
+        if FileManager.default.fileExists(atPath: lidPath),
+           let lidData = try? Data(contentsOf: URL(fileURLWithPath: lidPath)),
+           !lidData.isEmpty {
+            let loadedLid = lidData.withUnsafeBytes { raw -> OpaquePointer? in
+                guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return nil }
+                return tinylid_load(base, lidData.count)
+            }
+            if let loadedLid {
+                tinylid_set_threads(loadedLid, threads)
+                if let vadData = try? Data(contentsOf: URL(fileURLWithPath: vadPath)), !vadData.isEmpty {
+                    let vadBytes = Array(vadData)
+                    let vadOK = vadBytes.withUnsafeBufferPointer { buf in
+                        tinylid_set_vad(loadedLid, buf.baseAddress, buf.count)
+                    }
+                    if vadOK != 0 {
+                        Log.write("TinyASR: tinylid failed to accept silero_vad.onnx")
+                    }
+                }
+                lid = loadedLid
+            } else {
+                Log.write("TinyASR: tinylid.bin failed to load; Russian will be used")
+            }
+        }
+
+        let langCount = tinyasr_lang_count(models)
+        var languages: [String] = []
+        languages.reserveCapacity(Int(langCount))
+        for index in 0..<langCount {
+            if let code = tinyasr_lang(models, index) {
+                languages.append(String(cString: code))
+            }
+        }
+        let defaultLanguage: String
+        if languages.contains("ru") {
+            defaultLanguage = "ru"
+        } else {
+            defaultLanguage = languages.first ?? "ru"
+        }
+
+        self.tinyModels = models
+        self.tinyLid = lid
+        self.tinyLanguages = languages
+        self.tinyDefaultLanguage = defaultLanguage
+
+        let limits = ModelLimits(
+            modelMaxAudioSeconds: 0,
+            sessionMaxAudioSeconds: 0,
+            supportsLongForm: true
+        )
+        let variant = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+        Log.write("model loaded arch=tinyasr variant=\(variant) threads=\(threads) languages=\(languages.joined(separator: ",")) lid=\(lid != nil ? "yes" : "no")")
+        setLoadedState(ready: true, limits: limits, arch: "tinyasr", variant: variant, path: path)
+    }
+
+    private func detectTinyASRLanguage(_ pcm: [Float]) -> String {
+        guard let lid = tinyLid, !tinyLanguages.isEmpty, !pcm.isEmpty else {
+            return tinyDefaultLanguage
+        }
+        let prefix = pcm.count > 16_000 * 60 ? Array(pcm.prefix(16_000 * 60)) : pcm
+        let candidates = tinyLanguages.joined(separator: ",")
+        var langBuffer = [CChar](repeating: 0, count: 32)
+        var probability: Float = 0
+        let detected: Int32 = prefix.withUnsafeBufferPointer { audio in
+            langBuffer.withUnsafeMutableBufferPointer { out in
+                tinylid_detect(
+                    lid,
+                    audio.baseAddress,
+                    audio.count,
+                    candidates,
+                    out.baseAddress,
+                    out.count,
+                    &probability
+                )
+            }
+        }
+        if detected == 1 {
+            let code = String(cString: langBuffer)
+            if tinyLanguages.contains(code) {
+                return code
+            }
+        }
+        return tinyDefaultLanguage
+    }
+
+    private func parseTinyASRPiece(_ json: String) -> [String] {
+        guard let data = json.data(using: .utf8),
+              let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
+        }
+        return array.compactMap { $0["text"] as? String }
+    }
+
+    private func joinTinyASRSegments(_ segments: [String]) -> String {
+        var result = ""
+        for raw in segments {
+            var newlineCount = 0
+            for character in raw {
+                if character == "\n" { newlineCount += 1 } else { break }
+            }
+            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            if result.isEmpty {
+                result = text
+            } else if newlineCount > 0 {
+                result += String(repeating: "\n", count: min(newlineCount, 2)) + text
+            } else {
+                result += " " + text
+            }
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func performTinyASRTranscribe(
+        models: OpaquePointer,
+        pcm: [Float],
+        language: String,
+        shouldCancel: (() -> Bool)?,
+        onProgress: ((Double) -> Void)?
+    ) throws -> String {
+        var err = [CChar](repeating: 0, count: 512)
+        guard let file = tinyasr_file_new(models, language, 0, &err, err.count) else {
+            throw tinyASRError("TinyASR: \(String(cString: err))")
+        }
+        defer { tinyasr_file_free(file) }
+
+        var segments: [String] = []
+        func drain() {
+            while let piece = tinyasr_file_next(file) {
+                segments.append(contentsOf: parseTinyASRPiece(String(cString: piece)))
+            }
+        }
+
+        let chunkSize = 16_000
+        var offset = 0
+        while offset < pcm.count {
+            if shouldCancel?() == true { throw CancellationError() }
+            let end = min(offset + chunkSize, pcm.count)
+            pcm[offset..<end].withUnsafeBufferPointer { buffer in
+                tinyasr_file_push(file, buffer.baseAddress, buffer.count)
+            }
+            offset = end
+            drain()
+            if let onProgress {
+                onProgress(Double(offset) / Double(max(1, pcm.count)))
+            }
+        }
+        if shouldCancel?() == true { throw CancellationError() }
+        tinyasr_file_finish(file)
+        drain()
+        return joinTinyASRSegments(segments)
     }
 
     func loadModel(at path: String, completion: ((Result<String, Error>) -> Void)? = nil) {
@@ -85,7 +359,6 @@ final class TranscriptionEngine {
                 let arch = self.loadedArch ?? ""
                 DispatchQueue.main.async { completion?(.success(arch)) }
             } catch {
-                self.isReady = false
                 print("Ruspher: model load failed: \(error)")
                 DispatchQueue.main.async { completion?(.failure(error)) }
             }
@@ -110,6 +383,16 @@ final class TranscriptionEngine {
     // MARK: - Transcription
 
     private func performTranscribe(_ pcm: [Float]) throws -> String {
+        if let models = self.tinyModels {
+            let language = detectTinyASRLanguage(pcm)
+            return try performTinyASRTranscribe(
+                models: models,
+                pcm: pcm,
+                language: language,
+                shouldCancel: nil,
+                onProgress: nil
+            )
+        }
         guard let session = self.session else {
             throw NSError(
                 domain: "Ruspher",
@@ -124,6 +407,82 @@ final class TranscriptionEngine {
     func transcribe(_ pcm: [Float], completion: @escaping (Result<String, Error>) -> Void) {
         queue.async {
             let result = Result { try self.performTranscribe(pcm) }
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    /// Transcribes arbitrarily long 16 kHz mono PCM by splitting on quiet boundaries
+    /// when the clip exceeds the model/session effective limit (or `chunkSeconds`).
+    func transcribeLongAudio(
+        _ pcm: [Float],
+        shouldCancel: (() -> Bool)? = nil,
+        onProgress: ((Double) -> Void)? = nil,
+        completion: @escaping (Result<String, Error>) -> Void
+    ) {
+        queue.async {
+            let result = Result { () -> String in
+                if let models = self.tinyModels {
+                    let language = self.detectTinyASRLanguage(pcm)
+                    let text = try self.performTinyASRTranscribe(
+                        models: models,
+                        pcm: pcm,
+                        language: language,
+                        shouldCancel: shouldCancel,
+                        onProgress: { fraction in
+                            if let onProgress {
+                                DispatchQueue.main.async { onProgress(fraction) }
+                            }
+                        }
+                    )
+                    if let onProgress {
+                        DispatchQueue.main.async { onProgress(1.0) }
+                    }
+                    return text
+                }
+
+                guard self.session != nil else {
+                    throw NSError(
+                        domain: "Ruspher",
+                        code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: L10n.tr("model.error.not_loaded")]
+                    )
+                }
+
+                let limits = self.limits
+                let maxSeconds: Double
+                if let sessionLimit = limits?.sessionMaxAudioSeconds, sessionLimit > 0 {
+                    maxSeconds = min(60, max(15, sessionLimit - 2))
+                } else {
+                    maxSeconds = 60
+                }
+
+                let chunks = AudioFile.splitIntoChunks(pcm, maxChunkSeconds: maxSeconds)
+                guard !chunks.isEmpty else { return "" }
+
+                if chunks.count == 1 {
+                    if shouldCancel?() == true { throw CancellationError() }
+                    let text = try self.performTranscribe(pcm)
+                    if let onProgress {
+                        DispatchQueue.main.async { onProgress(1.0) }
+                    }
+                    return text
+                }
+
+                var parts: [String] = []
+                parts.reserveCapacity(chunks.count)
+                for (index, slice) in chunks.enumerated() {
+                    if shouldCancel?() == true { throw CancellationError() }
+                    let piece = try self.performTranscribe(Array(slice))
+                    if !piece.isEmpty {
+                        parts.append(piece)
+                    }
+                    if let onProgress {
+                        let fraction = Double(index + 1) / Double(chunks.count)
+                        DispatchQueue.main.async { onProgress(fraction) }
+                    }
+                }
+                return parts.joined(separator: " ")
+            }
             DispatchQueue.main.async { completion(result) }
         }
     }

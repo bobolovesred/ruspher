@@ -42,6 +42,17 @@ if [[ -d Resources/Shaders ]]; then
   echo "==> bundling Metal shaders"
   rm -rf "${APP}/Contents/Resources/Shaders"
   ditto Resources/Shaders "${APP}/Contents/Resources/Shaders"
+  if [[ -f Resources/Shaders/Crystal.metal ]] && xcrun -sdk macosx metal --version >/dev/null 2>&1; then
+    echo "==> precompiling Crystal.metallib"
+    AIR_TMP="$(mktemp -t crystal.XXXXXX.air)"
+    if xcrun -sdk macosx metal -std=metal3.0 -ffast-math -c Resources/Shaders/Crystal.metal -o "${AIR_TMP}" \
+      && xcrun -sdk macosx metallib "${AIR_TMP}" -o "${APP}/Contents/Resources/Shaders/Crystal.metallib"; then
+      rm -f "${AIR_TMP}"
+    else
+      rm -f "${AIR_TMP}" "${APP}/Contents/Resources/Shaders/Crystal.metallib"
+      echo "==> metallib precompile skipped (will compile at runtime)"
+    fi
+  fi
 fi
 
 if [[ -d Resources/ThirdParty ]]; then

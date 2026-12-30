@@ -14,7 +14,9 @@ swift test
 
 ## Модели
 
-Пресеты описаны в `Sources/Ruspher/ModelManager.swift` (`ModelPreset.builtIn`). Встроенные: GigaAM-v4, Parakeet TDT v3, Whisper Large v3 Turbo, Whisper Small, Qwen3-ASR. Выбор и скачивание — **Настройки → Модели** или подменю модели в menu bar; активная модель хранится в `UserDefaults` под ключом `activeModelID`, свои — в `customModels`.
+Пресеты описаны в `Sources/Ruspher/ModelManager.swift` (`ModelPreset.builtIn`). Встроенные: GigaAM-v4, TinyASR RU · EN · UK (`en-ru-uk.tzf` + VAD/paragraph/LID файлы, скачиваются одним бандлом), Parakeet TDT v3, Whisper Large v3 Turbo, Whisper Small, Qwen3-ASR. Выбор и скачивание — **Настройки → Модели** или подменю модели в menu bar; активная модель хранится в `UserDefaults` под ключом `activeModelID`, свои — в `customModels`.
+
+TinyASR-модели имеют расширение `.tzf` и обслуживаются отдельным бэкендом в `TranscriptionEngine` (C API из `Vendor/TinyASR`, статическая библиотека `libtinyasr.a`). Пересобрать библиотеку из закреплённого коммита: `./scripts/build_tinyasr.sh` (нужен Rust). Gzip-распаковка при скачивании — через `ruspher_gunzip_file` в `Vendor/TinyASR/src/bridge.c`.
 
 Пользователь может добавить модель по прямой HTTPS-ссылке на GGUF или импортировать локальный `.gguf`/`.bin`. При импорте файл копируется в папку моделей, поэтому исходник можно потом удалить. Перед загрузкой `TranscriptionEngine` проверяет, что файл содержит ASR-роль (`model.roles.contains(.asr)`).
 

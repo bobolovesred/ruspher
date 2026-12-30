@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Combine
 
@@ -26,6 +27,9 @@ final class AppState: ObservableObject {
         static let translatorEndpoint = "translatorEndpoint"
         static let translatorModel = "translatorModel"
         static let translatorAPIKey = "translatorAPIKey"
+        static let polishLevel = "polishLevel"
+        static let polishStyle = "polishStyle"
+        static let appProfiles = "appProfiles"
     }
 
     private let defaults: UserDefaults
@@ -45,6 +49,7 @@ final class AppState: ObservableObject {
         let regex: NSRegularExpression?
         let expandedTo: String
         let template: String
+        let hasDynamicPlaceholders: Bool
     }
 
     private static let compiledVoiceCommands: [(regex: NSRegularExpression, replacement: String)] = {
@@ -158,6 +163,24 @@ final class AppState: ObservableObject {
             }
         }
     }
+    @Published var polishLevel: PolishLevel = .off {
+        didSet {
+            guard isInitialized else { return }
+            defaults.set(polishLevel.rawValue, forKey: Keys.polishLevel)
+        }
+    }
+    @Published var polishStyle: PolishStyle = .auto {
+        didSet {
+            guard isInitialized else { return }
+            defaults.set(polishStyle.rawValue, forKey: Keys.polishStyle)
+        }
+    }
+    @Published var appProfiles: [AppProfile] = [] {
+        didSet {
+            guard isInitialized else { return }
+            persistAppProfiles()
+        }
+    }
     @Published var availableInputDevices: [AudioInputDevice] = []
 
     var translatorSettings: TranslatorSettings {
@@ -264,6 +287,18 @@ final class AppState: ObservableObject {
         }
         translatorEndpoint = defaults.string(forKey: Keys.translatorEndpoint) ?? TranslatorSettings.defaultEndpoint
         translatorModel = defaults.string(forKey: Keys.translatorModel) ?? TranslatorSettings.defaultModel
+        if let rawPolish = defaults.string(forKey: Keys.polishLevel),
+           let parsedPolish = PolishLevel(rawValue: rawPolish) {
+            polishLevel = parsedPolish
+        }
+        if let rawStyle = defaults.string(forKey: Keys.polishStyle),
+           let parsedStyle = PolishStyle(rawValue: rawStyle) {
+            polishStyle = parsedStyle
+        }
+        if let data = defaults.data(forKey: Keys.appProfiles),
+           let decoded = try? JSONDecoder().decode([AppProfile].self, from: data) {
+            appProfiles = decoded
+        }
 
         // Migrate any legacy plaintext API key from UserDefaults into Keychain.
         if let legacyKey = defaults.string(forKey: Keys.translatorAPIKey), !legacyKey.isEmpty {
@@ -302,8 +337,18 @@ final class AppState: ObservableObject {
             .filter { !$0.isEmpty && ($0.first?.isUppercase == true) }
     }
 
-    func applyReplacements(to text: String) -> String {
-        Self.applyCompiledReplacements(compiledReplacements, to: text, voiceCommands: voiceCommands)
+    func applyReplacements(
+        to text: String,
+        now: Date = Date(),
+        clipboardProvider: () -> String? = { NSPasteboard.general.string(forType: .string) }
+    ) -> String {
+        Self.applyCompiledReplacements(
+            compiledReplacements,
+            to: text,
+            voiceCommands: voiceCommands,
+            now: now,
+            clipboardProvider: clipboardProvider
+        )
     }
 
     /// Merges imported dictionary rules, skipping blank keys and case-insensitive duplicates.
@@ -323,8 +368,65 @@ final class AppState: ObservableObject {
         return added
     }
 
-    static func applyReplacements(_ rules: [Replacement], to text: String, voiceCommands: Bool = true) -> String {
-        applyCompiledReplacements(compileReplacements(rules), to: text, voiceCommands: voiceCommands)
+    static func applyReplacements(
+        _ rules: [Replacement],
+        to text: String,
+        voiceCommands: Bool = true,
+        now: Date = Date(),
+        clipboardProvider: () -> String? = { NSPasteboard.general.string(forType: .string) }
+    ) -> String {
+        applyCompiledReplacements(
+            compileReplacements(rules),
+            to: text,
+            voiceCommands: voiceCommands,
+            now: now,
+            clipboardProvider: clipboardProvider
+        )
+    }
+
+    private static let snippetTokens = ["{date}", "{iso_date}", "{time}", "{datetime}", "{clipboard}"]
+
+    private static func containsSnippetToken(_ text: String) -> Bool {
+        snippetTokens.contains { text.contains($0) }
+    }
+
+    static func expandSnippetPlaceholders(
+        _ text: String,
+        now: Date = Date(),
+        locale: Locale = L10n.locale,
+        clipboardProvider: () -> String? = { NSPasteboard.general.string(forType: .string) }
+    ) -> String {
+        var result = text
+        if result.contains("{date}") {
+            let fmt = DateFormatter()
+            fmt.locale = locale
+            fmt.dateStyle = .short
+            fmt.timeStyle = .none
+            result = result.replacingOccurrences(of: "{date}", with: fmt.string(from: now))
+        }
+        if result.contains("{iso_date}") {
+            let fmt = DateFormatter()
+            fmt.locale = Locale(identifier: "en_US_POSIX")
+            fmt.dateFormat = "yyyy-MM-dd"
+            result = result.replacingOccurrences(of: "{iso_date}", with: fmt.string(from: now))
+        }
+        if result.contains("{time}") {
+            let fmt = DateFormatter()
+            fmt.locale = Locale(identifier: "en_US_POSIX")
+            fmt.dateFormat = "HH:mm"
+            result = result.replacingOccurrences(of: "{time}", with: fmt.string(from: now))
+        }
+        if result.contains("{datetime}") {
+            let fmt = DateFormatter()
+            fmt.locale = Locale(identifier: "en_US_POSIX")
+            fmt.dateFormat = "yyyy-MM-dd HH:mm"
+            result = result.replacingOccurrences(of: "{datetime}", with: fmt.string(from: now))
+        }
+        if result.contains("{clipboard}") {
+            let clip = clipboardProvider() ?? ""
+            result = result.replacingOccurrences(of: "{clipboard}", with: clip)
+        }
+        return result
     }
 
     private static func compileReplacements(_ rules: [Replacement]) -> [CompiledReplacement] {
@@ -338,23 +440,53 @@ final class AppState: ObservableObject {
             let suffix = rule.from.last.map(isWordChar) == true ? "(?![\\p{L}\\p{N}_])" : ""
             let regex = try? NSRegularExpression(pattern: prefix + escaped + suffix, options: [.caseInsensitive])
             let template = NSRegularExpression.escapedTemplate(for: expandedTo)
-            return CompiledReplacement(from: rule.from, regex: regex, expandedTo: expandedTo, template: template)
+            return CompiledReplacement(
+                from: rule.from,
+                regex: regex,
+                expandedTo: expandedTo,
+                template: template,
+                hasDynamicPlaceholders: containsSnippetToken(expandedTo)
+            )
         }
     }
 
     private static func applyCompiledReplacements(
         _ rules: [CompiledReplacement],
         to text: String,
-        voiceCommands: Bool
+        voiceCommands: Bool,
+        now: Date = Date(),
+        clipboardProvider: () -> String? = { NSPasteboard.general.string(forType: .string) }
     ) -> String {
         var result = text
+        var cachedClipboard: String?? = nil
+        let resolveClipboard: () -> String? = {
+            if let cached = cachedClipboard {
+                return cached
+            }
+            let value = clipboardProvider()
+            cachedClipboard = .some(value)
+            return value
+        }
+
         for rule in rules {
             guard let regex = rule.regex else {
-                result = result.replacingOccurrences(of: rule.from, with: rule.expandedTo, options: .caseInsensitive)
+                if rule.hasDynamicPlaceholders, result.range(of: rule.from, options: .caseInsensitive) != nil {
+                    let dynamic = expandSnippetPlaceholders(rule.expandedTo, now: now, clipboardProvider: resolveClipboard)
+                    result = result.replacingOccurrences(of: rule.from, with: dynamic, options: .caseInsensitive)
+                } else {
+                    result = result.replacingOccurrences(of: rule.from, with: rule.expandedTo, options: .caseInsensitive)
+                }
                 continue
             }
             let range = NSRange(result.startIndex..<result.endIndex, in: result)
-            result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: rule.template)
+            if rule.hasDynamicPlaceholders {
+                guard regex.firstMatch(in: result, range: range) != nil else { continue }
+                let dynamic = expandSnippetPlaceholders(rule.expandedTo, now: now, clipboardProvider: resolveClipboard)
+                let template = NSRegularExpression.escapedTemplate(for: dynamic)
+                result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: template)
+            } else {
+                result = regex.stringByReplacingMatches(in: result, range: range, withTemplate: rule.template)
+            }
         }
 
         if voiceCommands {
@@ -382,5 +514,31 @@ final class AppState: ObservableObject {
         if let data = try? JSONEncoder().encode(replacements) {
             defaults.set(data, forKey: Keys.replacements)
         }
+    }
+
+    private func persistAppProfiles() {
+        if let data = try? JSONEncoder().encode(appProfiles) {
+            defaults.set(data, forKey: Keys.appProfiles)
+        }
+    }
+
+    /// Adds starter per-app profiles without duplicating existing bundle IDs.
+    @discardableResult
+    func addStarterAppProfiles() -> Int {
+        var existing = Set(appProfiles.map(\.bundleID))
+        var added = 0
+        for profile in AppProfile.starterProfiles() where !existing.contains(profile.bundleID) {
+            existing.insert(profile.bundleID)
+            appProfiles.append(profile)
+            added += 1
+        }
+        return added
+    }
+
+    func effectiveFormatting(for bundleID: String?) -> (polishLevel: PolishLevel, polishStyle: PolishStyle, autoSpace: Bool, smartCase: Bool, stripTrailingPeriod: Bool) {
+        if let profile = AppProfile.matching(bundleID: bundleID, in: appProfiles) {
+            return (profile.polishLevel, profile.polishStyle, profile.autoSpace, profile.smartCase, profile.stripTrailingPeriod)
+        }
+        return (polishLevel, polishStyle, autoSpace, smartCase, false)
     }
 }

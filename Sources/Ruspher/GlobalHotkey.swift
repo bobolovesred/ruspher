@@ -14,12 +14,15 @@ final class GlobalHotkey {
     static let pasteLastID: UInt32 = 2
     static let quickHistoryID: UInt32 = 3
     static let translateDictationID: UInt32 = 4
+    static let commandModeID: UInt32 = 5
+    static let scratchpadID: UInt32 = 6
 
     private static let signature: OSType = 0x52535048 // 'RSPH'
 
     private var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]
     private var eventHandler: EventHandlerRef?
     private var handlers: [UInt32: () -> Void] = [:]
+    private(set) var failedBindings: Set<UInt32> = []
 
     /// Legacy single-hotkey hook mapped to `⌃⌥Space` toggle dictation.
     var onTrigger: (() -> Void)? {
@@ -33,6 +36,7 @@ final class GlobalHotkey {
 
     func register() {
         ensureHandlerInstalled()
+        failedBindings.removeAll()
         register(Binding(
             id: Self.toggleDictationID,
             keyCode: UInt32(kVK_Space),
@@ -51,6 +55,16 @@ final class GlobalHotkey {
         register(Binding(
             id: Self.translateDictationID,
             keyCode: UInt32(kVK_ANSI_T),
+            modifiers: UInt32(controlKey | optionKey)
+        ))
+        register(Binding(
+            id: Self.commandModeID,
+            keyCode: UInt32(kVK_ANSI_E),
+            modifiers: UInt32(controlKey | optionKey)
+        ))
+        register(Binding(
+            id: Self.scratchpadID,
+            keyCode: UInt32(kVK_ANSI_N),
             modifiers: UInt32(controlKey | optionKey)
         ))
     }
@@ -113,7 +127,9 @@ final class GlobalHotkey {
         )
         if status == noErr, let ref {
             hotKeyRefs[binding.id] = ref
+            failedBindings.remove(binding.id)
         } else {
+            failedBindings.insert(binding.id)
             Log.write("global hotkey registration failed id=\(binding.id) status=\(status)")
         }
     }
@@ -123,6 +139,7 @@ final class GlobalHotkey {
             UnregisterEventHotKey(ref)
         }
         hotKeyRefs.removeAll()
+        failedBindings.removeAll()
         if let eventHandler {
             RemoveEventHandler(eventHandler)
             self.eventHandler = nil
