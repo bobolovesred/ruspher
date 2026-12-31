@@ -2,6 +2,13 @@ import SwiftUI
 import AppKit
 
 extension SettingsRootView {
+    private var visibleModelError: String? {
+        guard let error = state.lastError, error != L10n.tr("general.behavior.launch_error") else {
+            return nil
+        }
+        return error
+    }
+
     var modelsSection: some View {
         VStack(alignment: .leading, spacing: 20) {
             header(
@@ -9,7 +16,7 @@ extension SettingsRootView {
                 subtitle: L10n.tr("models.subtitle")
             )
 
-            if let error = state.lastError {
+            if let error = visibleModelError {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(palette.danger)
@@ -59,6 +66,18 @@ extension SettingsRootView {
                                 compact: true
                             ) {
                                 onAddCustomModel(state.customModelName, state.customModelURL)
+                            }
+                        }
+
+                        if let error = visibleModelError {
+                            HStack(alignment: .top, spacing: 6) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(palette.danger)
+                                Text(error)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(palette.danger)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }
@@ -171,6 +190,7 @@ extension SettingsRootView {
                     }
                     .buttonStyle(.borderless)
                     .help(L10n.tr("models.cancel_download"))
+                    .accessibilityLabel(L10n.tr("models.cancel_download"))
                 }
             } else if isPresent {
                 HStack(spacing: 8) {
@@ -202,6 +222,7 @@ extension SettingsRootView {
                         }
                         .buttonStyle(.borderless)
                         .help(L10n.tr("models.delete_help"))
+                        .accessibilityLabel(L10n.tr("models.delete_help"))
                         .disabled(state.modelLoading || state.modelDownloading)
                     }
                 }
@@ -225,6 +246,8 @@ extension SettingsRootView {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.borderless)
+                        .help(L10n.tr("models.delete_help"))
+                        .accessibilityLabel(L10n.tr("models.delete_help"))
                         .disabled(state.modelLoading || state.modelDownloading)
                     }
                 }

@@ -236,6 +236,8 @@
 "llm.title" = "LLM";
 "llm.subtitle" = "OpenAI-compatible server (Ollama / LM Studio / OpenRouter) for text polish, command mode, and translation.";
 "llm.server.title" = "Server";
+"llm.endpoint" = "Endpoint";
+"llm.api_key" = "API key";
 "llm.footer" = "Used for text polish, command mode (⌥/), and translation via Ollama/OpenRouter. Works with TranslateGemma, Gemma 4, Tencent Hy-MT2, and any OpenRouter model. Audio never leaves your Mac — only text is sent.";
 "llm.model" = "Model";
 "llm.presets" = "Presets:";
@@ -245,8 +247,9 @@
 "llm.translator.footer" = "Endpoint, model, and API key for Ollama translation are configured in the LLM section.";
 "llm.open_settings" = "Open LLM section";
 "llm.models.title" = "Server models";
-"llm.models.footer" = "The list loads automatically from /models. An OpenRouter key (sk-or-…) switches the endpoint to OpenRouter automatically.";
+"llm.models.footer" = "The list loads from /models when a non-default server or an API key is configured. Use Refresh to reload it manually. An OpenRouter key (sk-or-…) switches the endpoint to OpenRouter automatically.";
 "llm.models.search_placeholder" = "Search models by name or ID…";
+"llm.models.loading" = "Loading models…";
 "llm.models.refresh" = "Refresh";
 "llm.models.empty" = "No models found";
 "llm.models.count" = "Showing %d models";

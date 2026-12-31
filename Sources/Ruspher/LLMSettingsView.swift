@@ -18,6 +18,8 @@ struct LLMSettingsView: View {
     @State private var isLoadingModels = false
     @State private var modelListError: String?
     @State private var reloadToken = 0
+    @State private var lastManualReloadToken = 0
+    @State private var fetchGeneration = 0
 
     private var isOpenRouter: Bool {
         state.settings.translatorEndpoint.lowercased().contains("openrouter.ai")
@@ -45,6 +47,21 @@ struct LLMSettingsView: View {
         return URL(string: raw.hasSuffix("/") ? raw + "models" : raw + "/models")
     }
 
+    private var shouldAutoFetchModels: Bool {
+        let raw = state.settings.translatorEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return false }
+        let key = state.translatorAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.isEmpty {
+            if raw.caseInsensitiveCompare(TranslatorSettings.defaultEndpoint) == .orderedSame {
+                return false
+            }
+            if isOpenRouter {
+                return false
+            }
+        }
+        return true
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 3) {
@@ -64,7 +81,7 @@ struct LLMSettingsView: View {
                 VStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 10) {
-                            Text("Endpoint")
+                            Text(L10n.tr("llm.endpoint"))
                                 .font(.system(size: 13))
                                 .frame(width: 72, alignment: .leading)
                             TextField(TranslatorSettings.defaultEndpoint, text: $state.settings.translatorEndpoint)
@@ -128,7 +145,7 @@ struct LLMSettingsView: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 10) {
-                            Text("API key")
+                            Text(L10n.tr("llm.api_key"))
                                 .font(.system(size: 13))
                                 .frame(width: 72, alignment: .leading)
                             SecureField(L10n.tr("llm.api_key_placeholder"), text: $state.translatorAPIKey)
@@ -196,7 +213,7 @@ struct LLMSettingsView: View {
                     } else if availableModels.isEmpty && isLoadingModels {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
-                            Text(L10n.tr("llm.models.search_placeholder"))
+                            Text(L10n.tr("llm.models.loading"))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                         }
@@ -264,8 +281,21 @@ struct LLMSettingsView: View {
             }
         }
         .task(id: "\(state.settings.translatorEndpoint)|\(state.translatorAPIKey)|\(reloadToken)") {
-            // Debounce typing/pasting keys so we don't hammer the provider with requests.
-            try? await Task.sleep(nanoseconds: 600_000_000)
+            let isManualReload = reloadToken != lastManualReloadToken
+            if isManualReload {
+                lastManualReloadToken = reloadToken
+            }
+            guard isManualReload || shouldAutoFetchModels else {
+                fetchGeneration += 1
+                isLoadingModels = false
+                availableModels = []
+                modelListError = nil
+                return
+            }
+            if !isManualReload {
+                // Debounce typing/pasting keys so we don't hammer the provider with requests.
+                try? await Task.sleep(nanoseconds: 600_000_000)
+            }
             guard !Task.isCancelled else { return }
             await fetchModels()
         }
@@ -281,14 +311,23 @@ struct LLMSettingsView: View {
     }
 
     private func fetchModels() async {
+        fetchGeneration += 1
+        let generation = fetchGeneration
+        isLoadingModels = true
+        modelListError = nil
+        defer {
+            if generation == fetchGeneration {
+                isLoadingModels = false
+            }
+        }
+
+        guard !Task.isCancelled, generation == fetchGeneration else { return }
+
         guard let url = modelsURL else {
             availableModels = []
             modelListError = L10n.tr("llm.models.error", "invalid endpoint")
             return
         }
-
-        isLoadingModels = true
-        modelListError = nil
 
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
@@ -300,6 +339,7 @@ struct LLMSettingsView: View {
 
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
+            guard !Task.isCancelled, generation == fetchGeneration else { return }
             guard let http = response as? HTTPURLResponse else {
                 throw NSError(domain: "Ruspher", code: 1, userInfo: [NSLocalizedDescriptionKey: "invalid response"])
             }
@@ -307,13 +347,12 @@ struct LLMSettingsView: View {
                 throw NSError(domain: "Ruspher", code: Int(http.statusCode), userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])
             }
             let decoded = try JSONDecoder().decode(LLMModelListResponse.self, from: data)
+            guard !Task.isCancelled, generation == fetchGeneration else { return }
             availableModels = decoded.data
-            isLoadingModels = false
         } catch {
-            if Task.isCancelled { return }
+            guard !Task.isCancelled, generation == fetchGeneration else { return }
             availableModels = []
             modelListError = L10n.tr("llm.models.error", error.localizedDescription)
-            isLoadingModels = false
         }
     }
 }

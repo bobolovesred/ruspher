@@ -126,6 +126,7 @@ extension SettingsRootView {
                             state.updateRepoPrivate = true
                             state.updateStatusMessage = L10n.tr("about.update.private")
                         case .failed(let message):
+                            state.availableUpdate = nil
                             state.updateRepoPrivate = false
                             state.updateStatusMessage = L10n.tr("about.update.failed", message)
                         }
