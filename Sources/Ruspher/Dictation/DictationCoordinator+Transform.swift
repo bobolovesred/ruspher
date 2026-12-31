@@ -25,14 +25,16 @@ extension DictationCoordinator {
                 )
             },
             onCancellation: { [weak self] in
-                guard let self, self.activeOperationID == operationID else { return }
+                guard let self, self.activeOperationID == operationID, let context = self.operationContext else { return }
+                self.finishOperation(context)
                 self.phase = .idle
                 self.overlay.model.translationBadge = nil
+                self.overlay.model.badgeStyle = .translation
                 self.onMenuRefresh()
                 self.overlay.hide()
             },
             onFailure: { [weak self] error in
-                guard let self, self.activeOperationID == operationID else { return }
+                guard let self, self.activeOperationID == operationID, let context = self.operationContext else { return }
                 let shortError = (error as? TranslatorError).map { _ in error.localizedDescription }
                     ?? L10n.tr("overlay.translation_error")
                 if fallbackToOriginal {
@@ -44,8 +46,10 @@ extension DictationCoordinator {
                         warningMessage: shortError
                     )
                 } else {
+                    self.finishOperation(context)
                     self.phase = .idle
                     self.overlay.model.translationBadge = nil
+                    self.overlay.model.badgeStyle = .translation
                     self.onMenuRefresh()
                     self.overlay.message(shortError, autoHide: 2.8)
                 }
@@ -82,7 +86,8 @@ extension DictationCoordinator {
                 )
             },
             onCancellation: { [weak self] in
-                guard let self, self.activeOperationID == operationID else { return }
+                guard let self, self.activeOperationID == operationID, let context = self.operationContext else { return }
+                self.finishOperation(context)
                 self.phase = .idle
                 self.overlay.model.translationBadge = nil
                 self.overlay.model.badgeStyle = .translation
@@ -90,7 +95,8 @@ extension DictationCoordinator {
                 self.overlay.hide()
             },
             onFailure: { [weak self] _ in
-                guard let self, self.activeOperationID == operationID else { return }
+                guard let self, self.activeOperationID == operationID, let context = self.operationContext else { return }
+                self.finishOperation(context)
                 self.phase = .idle
                 self.overlay.model.translationBadge = nil
                 self.overlay.model.badgeStyle = .translation
@@ -139,7 +145,8 @@ extension DictationCoordinator {
                 )
             },
             onCancellation: { [weak self] in
-                guard let self, self.activeOperationID == operationID else { return }
+                guard let self, self.activeOperationID == operationID, let context = self.operationContext else { return }
+                self.finishOperation(context)
                 self.phase = .idle
                 self.overlay.model.translationBadge = nil
                 self.overlay.model.badgeStyle = .translation
@@ -147,7 +154,7 @@ extension DictationCoordinator {
                 self.overlay.hide()
             },
             onFailure: { [weak self] _ in
-                guard let self, self.activeOperationID == operationID else { return }
+                guard let self, self.activeOperationID == operationID, self.operationContext != nil else { return }
                 let styled = AppProfile.applyTrailingPeriodRule(text, strip: stripTrailingPeriod)
                 self.finishInsertion(
                     text: styled,

@@ -19,6 +19,7 @@ final class TranscriptionEngine {
     private var tinyDefaultLanguage = "ru"
     private var loadedPath: String?
     private let queue = DispatchQueue(label: "dev.ruspher.asr", qos: .userInitiated)
+    private let queueKey = DispatchSpecificKey<Bool>()
     private let stateLock = NSLock()
 
     private var _isReady = false
@@ -48,6 +49,41 @@ final class TranscriptionEngine {
         stateLock.lock()
         defer { stateLock.unlock() }
         return _loadedVariant
+    }
+
+    init() {
+        queue.setSpecific(key: queueKey, value: true)
+    }
+
+    deinit {
+        if DispatchQueue.getSpecific(key: queueKey) == true {
+            releaseResources()
+        } else {
+            queue.sync { self.releaseResources() }
+        }
+    }
+
+    private func releaseResources() {
+        session = nil
+        model = nil
+        releaseTinyASR()
+    }
+
+    /// Maximum chunk length derived from the tightest positive model/session
+    /// limit, leaving a small safety margin below the hard cap.
+    static func effectiveChunkSeconds(limits: ModelLimits?, preferredMaximum: Double = 60) -> Double {
+        var cap = preferredMaximum
+        if let limits {
+            if limits.modelMaxAudioSeconds > 0 {
+                cap = min(cap, limits.modelMaxAudioSeconds)
+            }
+            if limits.sessionMaxAudioSeconds > 0 {
+                cap = min(cap, limits.sessionMaxAudioSeconds)
+            }
+        }
+        guard cap.isFinite, cap > 0 else { return preferredMaximum }
+        let margin = min(2.0, cap * 0.1)
+        return max(0.1, cap - margin)
     }
 
     /// Optimal inference thread count based on Apple Silicon performance cores.
@@ -359,7 +395,7 @@ final class TranscriptionEngine {
                 let arch = self.loadedArch ?? ""
                 DispatchQueue.main.async { completion?(.success(arch)) }
             } catch {
-                print("Ruspher: model load failed: \(error)")
+                Log.write("model load failed: \(error.localizedDescription)")
                 DispatchQueue.main.async { completion?(.failure(error)) }
             }
         }
@@ -382,16 +418,19 @@ final class TranscriptionEngine {
 
     // MARK: - Transcription
 
-    private func performTranscribe(_ pcm: [Float]) throws -> String {
+    private func performTranscribe(_ pcm: [Float], shouldCancel: (() -> Bool)? = nil) throws -> String {
+        if shouldCancel?() == true { throw CancellationError() }
         if let models = self.tinyModels {
             let language = detectTinyASRLanguage(pcm)
-            return try performTinyASRTranscribe(
+            let text = try performTinyASRTranscribe(
                 models: models,
                 pcm: pcm,
                 language: language,
-                shouldCancel: nil,
+                shouldCancel: shouldCancel,
                 onProgress: nil
             )
+            if shouldCancel?() == true { throw CancellationError() }
+            return text
         }
         guard let session = self.session else {
             throw NSError(
@@ -401,12 +440,84 @@ final class TranscriptionEngine {
             )
         }
         let transcript = try session.run(pcm, options: RunOptions(timestamps: .none))
+        if shouldCancel?() == true { throw CancellationError() }
         return transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    func transcribe(_ pcm: [Float], completion: @escaping (Result<String, Error>) -> Void) {
+    /// Applies model/session length limits to any clip (live or file), splitting
+    /// on quiet boundaries when needed and checking cancellation per chunk.
+    private func performTranscribeLong(
+        _ pcm: [Float],
+        shouldCancel: (() -> Bool)?,
+        onProgress: ((Double) -> Void)?
+    ) throws -> String {
+        if shouldCancel?() == true { throw CancellationError() }
+        if let models = self.tinyModels {
+            let language = detectTinyASRLanguage(pcm)
+            let text = try performTinyASRTranscribe(
+                models: models,
+                pcm: pcm,
+                language: language,
+                shouldCancel: shouldCancel,
+                onProgress: { fraction in
+                    if let onProgress {
+                        DispatchQueue.main.async { onProgress(fraction) }
+                    }
+                }
+            )
+            if shouldCancel?() == true { throw CancellationError() }
+            if let onProgress {
+                DispatchQueue.main.async { onProgress(1.0) }
+            }
+            return text
+        }
+
+        guard self.session != nil else {
+            throw NSError(
+                domain: "Ruspher",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: L10n.tr("model.error.not_loaded")]
+            )
+        }
+
+        let maxSeconds = Self.effectiveChunkSeconds(limits: self.limits)
+        let chunks = AudioFile.splitIntoChunks(pcm, maxChunkSeconds: maxSeconds)
+        guard !chunks.isEmpty else { return "" }
+
+        if chunks.count == 1 {
+            if shouldCancel?() == true { throw CancellationError() }
+            let text = try performTranscribe(pcm, shouldCancel: shouldCancel)
+            if let onProgress {
+                DispatchQueue.main.async { onProgress(1.0) }
+            }
+            return text
+        }
+
+        var parts: [String] = []
+        parts.reserveCapacity(chunks.count)
+        for (index, slice) in chunks.enumerated() {
+            if shouldCancel?() == true { throw CancellationError() }
+            let piece = try performTranscribe(Array(slice), shouldCancel: shouldCancel)
+            if !piece.isEmpty {
+                parts.append(piece)
+            }
+            if let onProgress {
+                let fraction = Double(index + 1) / Double(chunks.count)
+                DispatchQueue.main.async { onProgress(fraction) }
+            }
+        }
+        return parts.joined(separator: " ")
+    }
+
+    func transcribe(
+        _ pcm: [Float],
+        shouldCancel: (() -> Bool)? = nil,
+        completion: @escaping (Result<String, Error>) -> Void
+    ) {
         queue.async {
-            let result = Result { try self.performTranscribe(pcm) }
+            let result = Result {
+                try self.performTranscribeLong(pcm, shouldCancel: shouldCancel, onProgress: nil)
+            }
             DispatchQueue.main.async { completion(result) }
         }
     }
@@ -420,68 +531,8 @@ final class TranscriptionEngine {
         completion: @escaping (Result<String, Error>) -> Void
     ) {
         queue.async {
-            let result = Result { () -> String in
-                if let models = self.tinyModels {
-                    let language = self.detectTinyASRLanguage(pcm)
-                    let text = try self.performTinyASRTranscribe(
-                        models: models,
-                        pcm: pcm,
-                        language: language,
-                        shouldCancel: shouldCancel,
-                        onProgress: { fraction in
-                            if let onProgress {
-                                DispatchQueue.main.async { onProgress(fraction) }
-                            }
-                        }
-                    )
-                    if let onProgress {
-                        DispatchQueue.main.async { onProgress(1.0) }
-                    }
-                    return text
-                }
-
-                guard self.session != nil else {
-                    throw NSError(
-                        domain: "Ruspher",
-                        code: 1,
-                        userInfo: [NSLocalizedDescriptionKey: L10n.tr("model.error.not_loaded")]
-                    )
-                }
-
-                let limits = self.limits
-                let maxSeconds: Double
-                if let sessionLimit = limits?.sessionMaxAudioSeconds, sessionLimit > 0 {
-                    maxSeconds = min(60, max(15, sessionLimit - 2))
-                } else {
-                    maxSeconds = 60
-                }
-
-                let chunks = AudioFile.splitIntoChunks(pcm, maxChunkSeconds: maxSeconds)
-                guard !chunks.isEmpty else { return "" }
-
-                if chunks.count == 1 {
-                    if shouldCancel?() == true { throw CancellationError() }
-                    let text = try self.performTranscribe(pcm)
-                    if let onProgress {
-                        DispatchQueue.main.async { onProgress(1.0) }
-                    }
-                    return text
-                }
-
-                var parts: [String] = []
-                parts.reserveCapacity(chunks.count)
-                for (index, slice) in chunks.enumerated() {
-                    if shouldCancel?() == true { throw CancellationError() }
-                    let piece = try self.performTranscribe(Array(slice))
-                    if !piece.isEmpty {
-                        parts.append(piece)
-                    }
-                    if let onProgress {
-                        let fraction = Double(index + 1) / Double(chunks.count)
-                        DispatchQueue.main.async { onProgress(fraction) }
-                    }
-                }
-                return parts.joined(separator: " ")
+            let result = Result {
+                try self.performTranscribeLong(pcm, shouldCancel: shouldCancel, onProgress: onProgress)
             }
             DispatchQueue.main.async { completion(result) }
         }
@@ -491,7 +542,9 @@ final class TranscriptionEngine {
         var outcome: Result<String, Error>!
         let semaphore = DispatchSemaphore(value: 0)
         queue.async {
-            outcome = Result { try self.performTranscribe(pcm) }
+            outcome = Result {
+                try self.performTranscribeLong(pcm, shouldCancel: nil, onProgress: nil)
+            }
             semaphore.signal()
         }
         semaphore.wait()
