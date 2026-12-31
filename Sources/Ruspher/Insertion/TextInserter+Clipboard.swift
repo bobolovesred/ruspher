@@ -2,9 +2,76 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 
+/// Pure state machine shared by overlapping clipboard paste cycles.
+///
+/// A pasted fallback keeps the user's original pasteboard content aside and
+/// restores it after the target app has consumed Cmd+V. If a second paste
+/// starts before that restore, it must reuse the original snapshot instead of
+/// snapshotting the first paste's temporary text, and only the latest paste may
+/// restore the clipboard.
+struct ClipboardPasteSessionTracker {
+    enum BeginAction: Equatable {
+        case captureCurrentSnapshot
+        case keepExistingSnapshot
+    }
+
+    private(set) var sessionID: UUID?
+    private(set) var generation: Int = 0
+    private(set) var ownedChangeCount: Int = 0
+
+    mutating func begin(currentChangeCount: Int) -> BeginAction {
+        if sessionID != nil, ownedChangeCount == currentChangeCount {
+            generation += 1
+            return .keepExistingSnapshot
+        }
+        sessionID = UUID()
+        generation = 1
+        ownedChangeCount = currentChangeCount
+        return .captureCurrentSnapshot
+    }
+
+    mutating func recordOwnedWrite(changeCount: Int) {
+        ownedChangeCount = changeCount
+    }
+
+    func isCurrent(sessionID: UUID, generation: Int) -> Bool {
+        self.sessionID == sessionID && self.generation == generation
+    }
+
+    func ownsCurrentChange(sessionID: UUID, generation: Int, currentChangeCount: Int) -> Bool {
+        isCurrent(sessionID: sessionID, generation: generation)
+            && ownedChangeCount == currentChangeCount
+    }
+
+    mutating func finish(sessionID: UUID, generation: Int) {
+        guard isCurrent(sessionID: sessionID, generation: generation) else { return }
+        self.sessionID = nil
+        self.generation = 0
+        ownedChangeCount = 0
+    }
+}
+
 extension TextInserter {
-    private struct PasteboardSnapshot {
+    fileprivate struct PasteboardSnapshot {
+        /// Data copy of every pasteboard item/type.
+        ///
+        /// Limitation: `NSPasteboardItem.data(forType:)` materializes lazy and
+        /// promised providers and copies the whole clipboard synchronously on
+        /// the calling thread. This only runs for the clipboard fallback, and
+        /// overlapping pastes share a single snapshot, but large clipboard
+        /// payloads can still cause a short main-thread copy.
         var items: [[NSPasteboard.PasteboardType: Data]]
+    }
+
+    fileprivate struct SavedClipboardSnapshot {
+        let snapshot: PasteboardSnapshot
+        let savedString: String?
+    }
+
+    fileprivate struct PasteOutcome {
+        let inserted: Bool
+        let usedClipboard: Bool
+        let copiedPreparedText: Bool
     }
 
     private static func snapshot(_ pasteboard: NSPasteboard) -> PasteboardSnapshot {
@@ -39,7 +106,9 @@ extension TextInserter {
         pasteboard.setString(text, forType: .string)
     }
 
-    private static func prepareClipboardText(
+    /// Internal (not private) so regression tests can verify smart-case and
+    /// auto-space preparation without touching the real pasteboard.
+    static func prepareClipboardText(
         axOutcome: AXInsertOutcome,
         frontPID: pid_t?,
         autoSpace: Bool,
@@ -47,38 +116,47 @@ extension TextInserter {
         protectedTerms: [String]
     ) -> String {
         var clipboardText = axOutcome.text
+        guard !axOutcome.inspectedContext else { return clipboardText }
+
         insertionStateLock.lock()
         let prevPID = lastInsertPID
         let prevAt = lastInsertAt
         let prevChar = lastInsertChar
         insertionStateLock.unlock()
 
-        if autoSpace, !axOutcome.inspectedContext,
-           let frontPID,
-           let lastPID = prevPID, lastPID == frontPID,
-           let lastAt = prevAt, Date().timeIntervalSince(lastAt) < 12 {
-            if smartCase {
-                clipboardText = applySmartCase(
-                    clipboardText,
-                    precedingNonSpace: prevChar,
-                    protectedTerms: protectedTerms
-                )
-            }
+        guard let frontPID,
+              let lastPID = prevPID, lastPID == frontPID,
+              let lastAt = prevAt, Date().timeIntervalSince(lastAt) < 12 else {
+            return clipboardText
+        }
+        if smartCase {
+            clipboardText = applySmartCase(
+                clipboardText,
+                precedingNonSpace: prevChar,
+                protectedTerms: protectedTerms
+            )
+        }
+        if autoSpace {
             clipboardText = applyAutoSpace(clipboardText, preceding: prevChar, following: nil)
         }
         return clipboardText
     }
 
-    static func finalizeInsertSync(
+    static func finalizeInsertSyncResult(
         axOutcome: AXInsertOutcome,
         frontPID: pid_t?,
         autoSpace: Bool,
         smartCase: Bool,
         protectedTerms: [String]
-    ) -> Bool {
+    ) -> InsertResult {
         if axOutcome.inserted {
             recordInsertion(axOutcome.text, pid: frontPID)
-            return true
+            return InsertResult(
+                inserted: true,
+                preparedText: axOutcome.text,
+                copiedToClipboard: false,
+                usedClipboard: false
+            )
         }
 
         let clipboardText = prepareClipboardText(
@@ -90,31 +168,58 @@ extension TextInserter {
         )
 
         Log.write("insert: falling back to clipboard")
-        let pasted = pasteViaClipboard(
+        let outcome = pasteViaClipboard(
             clipboardText,
+            expectedPID: frontPID,
             verifyElement: axOutcome.element,
             valueBefore: axOutcome.valueBefore
         )
-        if pasted {
-            recordInsertion(clipboardText, pid: frontPID)
-            if axOutcome.shouldCacheClipboard {
+        if outcome.inserted {
+            recordInsertion(outcome.usedClipboard ? clipboardText : axOutcome.text, pid: frontPID)
+            if outcome.usedClipboard, axOutcome.shouldCacheClipboard {
                 saveStrategy(.clipboard, for: axOutcome.cacheKey)
             }
         }
-        return pasted
+        return InsertResult(
+            inserted: outcome.inserted,
+            preparedText: clipboardText,
+            copiedToClipboard: outcome.copiedPreparedText,
+            usedClipboard: outcome.usedClipboard
+        )
     }
 
-    static func finalizeInsertAsync(
+    static func finalizeInsertSync(
+        axOutcome: AXInsertOutcome,
+        frontPID: pid_t?,
+        autoSpace: Bool,
+        smartCase: Bool,
+        protectedTerms: [String]
+    ) -> Bool {
+        finalizeInsertSyncResult(
+            axOutcome: axOutcome,
+            frontPID: frontPID,
+            autoSpace: autoSpace,
+            smartCase: smartCase,
+            protectedTerms: protectedTerms
+        ).inserted
+    }
+
+    static func finalizeInsertAsyncResult(
         axOutcome: AXInsertOutcome,
         frontPID: pid_t?,
         autoSpace: Bool,
         smartCase: Bool,
         protectedTerms: [String],
-        completion: @escaping (Bool) -> Void
+        completion: @escaping (InsertResult) -> Void
     ) {
         if axOutcome.inserted {
             recordInsertion(axOutcome.text, pid: frontPID)
-            completion(true)
+            completion(InsertResult(
+                inserted: true,
+                preparedText: axOutcome.text,
+                copiedToClipboard: false,
+                usedClipboard: false
+            ))
             return
         }
 
@@ -127,71 +232,278 @@ extension TextInserter {
         )
 
         Log.write("insert: falling back to clipboard")
-        pasteViaClipboardAsync(
+        _ = pasteViaClipboardAsync(
             clipboardText,
+            expectedPID: frontPID,
             verifyElement: axOutcome.element,
             valueBefore: axOutcome.valueBefore
-        ) { pasted, usedClipboard in
-            if pasted {
-                recordInsertion(clipboardText, pid: frontPID)
-                if usedClipboard, axOutcome.shouldCacheClipboard {
+        ) { outcome in
+            if outcome.inserted {
+                recordInsertion(outcome.usedClipboard ? clipboardText : axOutcome.text, pid: frontPID)
+                if outcome.usedClipboard, axOutcome.shouldCacheClipboard {
                     saveStrategy(.clipboard, for: axOutcome.cacheKey)
                 }
             }
-            completion(pasted)
+            completion(InsertResult(
+                inserted: outcome.inserted,
+                preparedText: clipboardText,
+                copiedToClipboard: outcome.copiedPreparedText,
+                usedClipboard: outcome.usedClipboard
+            ))
         }
     }
 
-    private static func recordInsertion(_ text: String, pid: pid_t?) {
+    static func finalizeInsertAsync(
+        axOutcome: AXInsertOutcome,
+        frontPID: pid_t?,
+        autoSpace: Bool,
+        smartCase: Bool,
+        protectedTerms: [String],
+        completion: @escaping (Bool) -> Void
+    ) {
+        finalizeInsertAsyncResult(
+            axOutcome: axOutcome,
+            frontPID: frontPID,
+            autoSpace: autoSpace,
+            smartCase: smartCase,
+            protectedTerms: protectedTerms
+        ) { result in
+            completion(result.inserted)
+        }
+    }
+
+    static func recordInsertion(_ text: String, pid: pid_t?) {
         insertionStateLock.lock()
         lastInsertAt = Date()
         lastInsertPID = pid
-        lastInsertChar = text.last
+        // Keep the last meaningful character: applyAutoSpace may append a
+        // trailing space that must not disable smart-case on the next fallback.
+        // Newlines are preserved because they are sentence enders for smart-case.
+        lastInsertChar = text.last(where: { $0 != " " && $0 != "\t" })
         insertionStateLock.unlock()
+    }
+
+    /// True only when the app that was frontmost when the insertion started is
+    /// still frontmost. Prevents pasting dictated text into another app after a
+    /// focus change during the async AX checks/delay.
+    static func shouldPostPaste(expectedPID: pid_t?, currentPID: pid_t?) -> Bool {
+        guard let expectedPID, let currentPID else { return false }
+        return expectedPID == currentPID
     }
 
     private static func pasteViaClipboard(
         _ text: String,
+        expectedPID: pid_t?,
         verifyElement: AXUIElement? = nil,
         valueBefore: String? = nil
-    ) -> Bool {
-        var succeeded = false
-        var finished = false
-        let started = pasteViaClipboardAsync(
+    ) -> PasteOutcome {
+        guard Thread.isMainThread else {
+            var outcome = PasteOutcome(inserted: false, usedClipboard: false, copiedPreparedText: false)
+            DispatchQueue.main.sync {
+                outcome = pasteViaClipboardOnMain(
+                    text,
+                    expectedPID: expectedPID,
+                    verifyElement: verifyElement,
+                    valueBefore: valueBefore
+                )
+            }
+            return outcome
+        }
+        return pasteViaClipboardOnMain(
             text,
+            expectedPID: expectedPID,
             verifyElement: verifyElement,
             valueBefore: valueBefore
-        ) { ok, _ in
-            succeeded = ok
-            finished = true
-        }
-        guard started else { return false }
-        let deadline = Date().addingTimeInterval(0.35)
-        while !finished && Date() < deadline {
-            RunLoop.current.run(mode: .default, before: deadline)
-        }
-        return finished ? succeeded : true
+        )
     }
 
-    @discardableResult
-    private static func pasteViaClipboardAsync(
+    private static func pasteViaClipboardOnMain(
         _ text: String,
-        verifyElement: AXUIElement? = nil,
-        valueBefore: String? = nil,
-        completion: @escaping (_ inserted: Bool, _ usedClipboard: Bool) -> Void
-    ) -> Bool {
+        expectedPID: pid_t?,
+        verifyElement: AXUIElement?,
+        valueBefore: String?
+    ) -> PasteOutcome {
         // Secure Input blocks synthetic keyboard events. Keep the dictated text
         // in the clipboard so the user can paste it manually.
         if IsSecureEventInputEnabled() {
             copyToClipboard(text)
             Log.write("insert: secure input enabled; clipboard paste skipped")
-            completion(false, false)
+            return PasteOutcome(inserted: false, usedClipboard: false, copiedPreparedText: true)
+        }
+
+        guard shouldPostPaste(
+            expectedPID: expectedPID,
+            currentPID: NSWorkspace.shared.frontmostApplication?.processIdentifier
+        ) else {
+            Log.write("insert: focus changed before clipboard fallback; aborting")
+            return PasteOutcome(inserted: false, usedClipboard: false, copiedPreparedText: false)
+        }
+
+        let operation = beginTemporaryClipboardWrite(text)
+
+        // Final late-arrival guard: let an earlier async AX mutation flush
+        // before posting Cmd+V to prevent duplicate insertion.
+        let delayDeadline = Date().addingTimeInterval(0.08)
+        while Date() < delayDeadline {
+            RunLoop.current.run(mode: .default, before: delayDeadline)
+        }
+
+        if let verifyElement,
+           let valueBefore,
+           let valueNow = stringAttribute(verifyElement, kAXValueAttribute as CFString),
+           valueNow != valueBefore {
+            Log.write("insert: ax applied late; skipping clipboard paste")
+            _ = restoreTemporaryClipboard(
+                sessionID: operation.sessionID,
+                generation: operation.generation,
+                pasteboard: operation.pasteboard
+            )
+            return PasteOutcome(inserted: true, usedClipboard: false, copiedPreparedText: false)
+        }
+
+        guard shouldPostPaste(
+            expectedPID: expectedPID,
+            currentPID: NSWorkspace.shared.frontmostApplication?.processIdentifier
+        ) else {
+            Log.write("insert: focus changed before paste; restoring clipboard")
+            _ = restoreTemporaryClipboard(
+                sessionID: operation.sessionID,
+                generation: operation.generation,
+                pasteboard: operation.pasteboard
+            )
+            return PasteOutcome(inserted: false, usedClipboard: false, copiedPreparedText: false)
+        }
+
+        let posted = postCommandV()
+        Log.write("insert: clipboard paste posted=\(posted)")
+        guard posted else {
+            _ = restoreTemporaryClipboard(
+                sessionID: operation.sessionID,
+                generation: operation.generation,
+                pasteboard: operation.pasteboard
+            )
+            return PasteOutcome(inserted: false, usedClipboard: false, copiedPreparedText: false)
+        }
+
+        scheduleClipboardRestore(
+            sessionID: operation.sessionID,
+            generation: operation.generation,
+            pasteboard: operation.pasteboard,
+            verifyElement: verifyElement,
+            valueBefore: valueBefore
+        )
+        return PasteOutcome(inserted: true, usedClipboard: true, copiedPreparedText: false)
+    }
+
+    @discardableResult
+    private static func pasteViaClipboardAsync(
+        _ text: String,
+        expectedPID: pid_t?,
+        verifyElement: AXUIElement? = nil,
+        valueBefore: String? = nil,
+        completion: @escaping (PasteOutcome) -> Void
+    ) -> Bool {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async {
+                _ = pasteViaClipboardAsync(
+                    text,
+                    expectedPID: expectedPID,
+                    verifyElement: verifyElement,
+                    valueBefore: valueBefore,
+                    completion: completion
+                )
+            }
+            return true
+        }
+
+        // Secure Input blocks synthetic keyboard events. Keep the dictated text
+        // in the clipboard so the user can paste it manually.
+        if IsSecureEventInputEnabled() {
+            copyToClipboard(text)
+            Log.write("insert: secure input enabled; clipboard paste skipped")
+            completion(PasteOutcome(inserted: false, usedClipboard: false, copiedPreparedText: true))
             return false
         }
 
+        guard shouldPostPaste(
+            expectedPID: expectedPID,
+            currentPID: NSWorkspace.shared.frontmostApplication?.processIdentifier
+        ) else {
+            Log.write("insert: focus changed before clipboard fallback; aborting")
+            completion(PasteOutcome(inserted: false, usedClipboard: false, copiedPreparedText: false))
+            return false
+        }
+
+        let operation = beginTemporaryClipboardWrite(text)
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            // Final late-arrival guard: if an earlier async AX mutation flushed
+            // during the 80ms delay, skip Cmd+V to prevent duplicate insertion.
+            if let verifyElement,
+               let valueBefore,
+               let valueNow = stringAttribute(verifyElement, kAXValueAttribute as CFString),
+               valueNow != valueBefore {
+                Log.write("insert: ax applied late; skipping clipboard paste")
+                _ = restoreTemporaryClipboard(
+                    sessionID: operation.sessionID,
+                    generation: operation.generation,
+                    pasteboard: operation.pasteboard
+                )
+                completion(PasteOutcome(inserted: true, usedClipboard: false, copiedPreparedText: false))
+                return
+            }
+
+            guard shouldPostPaste(
+                expectedPID: expectedPID,
+                currentPID: NSWorkspace.shared.frontmostApplication?.processIdentifier
+            ) else {
+                Log.write("insert: focus changed before paste; restoring clipboard")
+                _ = restoreTemporaryClipboard(
+                    sessionID: operation.sessionID,
+                    generation: operation.generation,
+                    pasteboard: operation.pasteboard
+                )
+                completion(PasteOutcome(inserted: false, usedClipboard: false, copiedPreparedText: false))
+                return
+            }
+
+            let posted = postCommandV()
+            Log.write("insert: clipboard paste posted=\(posted)")
+            guard posted else {
+                _ = restoreTemporaryClipboard(
+                    sessionID: operation.sessionID,
+                    generation: operation.generation,
+                    pasteboard: operation.pasteboard
+                )
+                completion(PasteOutcome(inserted: false, usedClipboard: false, copiedPreparedText: false))
+                return
+            }
+            completion(PasteOutcome(inserted: true, usedClipboard: true, copiedPreparedText: false))
+            scheduleClipboardRestore(
+                sessionID: operation.sessionID,
+                generation: operation.generation,
+                pasteboard: operation.pasteboard,
+                verifyElement: verifyElement,
+                valueBefore: valueBefore
+            )
+        }
+        return true
+    }
+
+    private static func beginTemporaryClipboardWrite(
+        _ text: String
+    ) -> (sessionID: UUID, generation: Int, pasteboard: NSPasteboard, changeCount: Int) {
         let pasteboard = NSPasteboard.general
-        let saved = snapshot(pasteboard)
-        let savedString = pasteboard.string(forType: .string)
+        clipboardSessionLock.lock()
+        defer { clipboardSessionLock.unlock() }
+
+        let action = clipboardSessionTracker.begin(currentChangeCount: pasteboard.changeCount)
+        if action == .captureCurrentSnapshot {
+            savedClipboardForSession = SavedClipboardSnapshot(
+                snapshot: snapshot(pasteboard),
+                savedString: pasteboard.string(forType: .string)
+            )
+        }
 
         pasteboard.clearContents()
         let item = NSPasteboardItem()
@@ -202,42 +514,88 @@ extension TextInserter {
         item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.AutoGeneratedType"))
         pasteboard.writeObjects([item])
         let ourChangeCount = pasteboard.changeCount
+        clipboardSessionTracker.recordOwnedWrite(changeCount: ourChangeCount)
+        let sessionID = clipboardSessionTracker.sessionID!
+        let generation = clipboardSessionTracker.generation
+        return (sessionID, generation, pasteboard, ourChangeCount)
+    }
 
-        let restoreClipboard = {
-            // Only restore if nothing else touched the pasteboard since our write.
-            guard pasteboard.changeCount == ourChangeCount else { return }
-            if !saved.items.isEmpty {
-                restore(saved, to: pasteboard)
-            } else if let savedString {
-                pasteboard.clearContents()
-                pasteboard.setString(savedString, forType: .string)
-            } else {
-                // Clipboard was originally empty; clear our temporary fallback text.
-                pasteboard.clearContents()
-            }
+    @discardableResult
+    private static func restoreTemporaryClipboard(
+        sessionID: UUID,
+        generation: Int,
+        pasteboard: NSPasteboard
+    ) -> Bool {
+        clipboardSessionLock.lock()
+        defer { clipboardSessionLock.unlock() }
+
+        guard clipboardSessionTracker.isCurrent(sessionID: sessionID, generation: generation) else {
+            // A newer paste owns the shared session; its restore will run later.
+            return false
+        }
+        defer {
+            clipboardSessionTracker.finish(sessionID: sessionID, generation: generation)
+            savedClipboardForSession = nil
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-            // Final late-arrival guard: if an earlier async AX mutation flushed
-            // during the 80ms delay, skip Cmd+V to prevent duplicate insertion.
-            if let verifyElement,
-               let valueBefore,
-               let valueNow = stringAttribute(verifyElement, kAXValueAttribute as CFString),
-               valueNow != valueBefore {
-                Log.write("insert: ax applied late; skipping clipboard paste")
-                restoreClipboard()
-                completion(true, false)
-                return
-            }
-
-            let posted = postCommandV()
-            Log.write("insert: clipboard paste posted=\(posted)")
-            completion(posted, posted)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                restoreClipboard()
-            }
+        // Only restore if nothing else touched the pasteboard since our write.
+        guard pasteboard.changeCount == clipboardSessionTracker.ownedChangeCount else {
+            return false
+        }
+        guard let saved = savedClipboardForSession else { return false }
+        if !saved.snapshot.items.isEmpty {
+            restore(saved.snapshot, to: pasteboard)
+        } else if let savedString = saved.savedString {
+            pasteboard.clearContents()
+            pasteboard.setString(savedString, forType: .string)
+        } else {
+            // Clipboard was originally empty; clear our temporary fallback text.
+            pasteboard.clearContents()
         }
         return true
+    }
+
+    private static func scheduleClipboardRestore(
+        sessionID: UUID,
+        generation: Int,
+        pasteboard: NSPasteboard,
+        verifyElement: AXUIElement?,
+        valueBefore: String?,
+        attempt: Int = 0,
+        startedAt: Date = Date()
+    ) {
+        let delay: TimeInterval = attempt == 0 ? 1.2 : 0.25
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            clipboardSessionLock.lock()
+            let stillCurrent = clipboardSessionTracker.isCurrent(sessionID: sessionID, generation: generation)
+            clipboardSessionLock.unlock()
+            guard stillCurrent else { return }
+
+            // If the target's AX value still equals the pre-insert value, a busy
+            // app may not have consumed Cmd+V yet; defer restore for a bounded
+            // window instead of overwriting the temporary text too early.
+            if let verifyElement,
+               let valueBefore,
+               Date().timeIntervalSince(startedAt) < 3.0,
+               let valueNow = stringAttribute(verifyElement, kAXValueAttribute as CFString),
+               valueNow == valueBefore {
+                scheduleClipboardRestore(
+                    sessionID: sessionID,
+                    generation: generation,
+                    pasteboard: pasteboard,
+                    verifyElement: verifyElement,
+                    valueBefore: valueBefore,
+                    attempt: attempt + 1,
+                    startedAt: startedAt
+                )
+                return
+            }
+            _ = restoreTemporaryClipboard(
+                sessionID: sessionID,
+                generation: generation,
+                pasteboard: pasteboard
+            )
+        }
     }
 
     @discardableResult
@@ -290,3 +648,7 @@ extension TextInserter {
         }
     }
 }
+
+private let clipboardSessionLock = NSLock()
+private var clipboardSessionTracker = ClipboardPasteSessionTracker()
+private var savedClipboardForSession: TextInserter.SavedClipboardSnapshot?

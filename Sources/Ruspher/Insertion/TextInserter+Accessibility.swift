@@ -6,17 +6,41 @@ extension TextInserter {
         "AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"
     ]
 
-    private static func focusedElement(pid: pid_t?) -> AXUIElement? {
-        // Some apps (Telegram/Qt among them) expose no system-wide focused
-        // element but do expose an application-level one.
+    static func elementBelongsToPID(_ element: AXUIElement, expectedPID: pid_t) -> Bool {
+        var elementPID: pid_t = 0
+        return AXUIElementGetPid(element, &elementPID) == .success && elementPID == expectedPID
+    }
+
+    private static func focusedElement(pid: pid_t?, timeout: Float = 0.8) -> AXUIElement? {
+        // Set the messaging timeout on every AX element BEFORE querying it, so a
+        // hung target cannot freeze the caller on the default ~6s timeout.
         let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, timeout)
         if let element = elementAttribute(system, kAXFocusedUIElementAttribute as CFString) {
-            return element
+            if let pid {
+                // The system-wide focused element can point at another app if
+                // focus moved mid-insertion; only trust it when its PID matches.
+                if elementBelongsToPID(element, expectedPID: pid) {
+                    AXUIElementSetMessagingTimeout(element, timeout)
+                    return element
+                }
+                Log.write("insert: ignoring system focused element from another pid")
+            } else {
+                AXUIElementSetMessagingTimeout(element, timeout)
+                return element
+            }
         }
 
+        // Some apps (Telegram/Qt among them) expose no system-wide focused
+        // element (or a stale one) but do expose an application-level one.
         guard let pid else { return nil }
         let appElement = AXUIElementCreateApplication(pid)
-        return elementAttribute(appElement, kAXFocusedUIElementAttribute as CFString)
+        AXUIElementSetMessagingTimeout(appElement, timeout)
+        if let element = elementAttribute(appElement, kAXFocusedUIElementAttribute as CFString) {
+            AXUIElementSetMessagingTimeout(element, timeout)
+            return element
+        }
+        return nil
     }
 
     struct AXInsertOutcome {
@@ -35,7 +59,7 @@ extension TextInserter {
     private static func waitForValueChange(
         element: AXUIElement,
         from valueBefore: String,
-        timeout: TimeInterval = 0.12
+        timeout: TimeInterval = 0.2
     ) -> (changed: Bool, valueAfter: String?, elapsedMs: Int) {
         let start = CFAbsoluteTimeGetCurrent()
         var lastValue = stringAttribute(element, kAXValueAttribute as CFString)
@@ -59,20 +83,24 @@ extension TextInserter {
     private static func surroundingCharacters(
         in value: String,
         selection: NSRange
-    ) -> (preceding: Character?, precedingNonSpace: Character?, following: Character?) {
+    ) -> (preceding: Character?, precedingNonSpace: Character?, following: Character?, precedingBefore: Character?) {
         let ns = value as NSString
         guard selection.location >= 0,
               selection.location + selection.length <= ns.length else {
-            return (nil, nil, nil)
+            return (nil, nil, nil, nil)
         }
 
         var preceding: Character?
         var precedingNonSpace: Character?
+        var precedingBefore: Character?
         if selection.location > 0,
            let prefixRange = Range(NSRange(location: 0, length: selection.location), in: value),
            prefixRange.upperBound > value.startIndex {
             let prevIndex = value.index(before: prefixRange.upperBound)
             preceding = value[prevIndex]
+            if prevIndex > value.startIndex {
+                precedingBefore = value[value.index(before: prevIndex)]
+            }
 
             var idx = prevIndex
             while true {
@@ -94,7 +122,7 @@ extension TextInserter {
             following = value[suffixRange.lowerBound]
         }
 
-        return (preceding, precedingNonSpace, following)
+        return (preceding, precedingNonSpace, following, precedingBefore)
     }
 
     static func insertViaAccessibility(
@@ -145,7 +173,12 @@ extension TextInserter {
                 )
             }
             if autoSpace {
-                payload = applyAutoSpace(payload, preceding: context.preceding, following: context.following)
+                payload = applyAutoSpace(
+                    payload,
+                    preceding: context.preceding,
+                    following: context.following,
+                    precedingBefore: context.precedingBefore
+                )
             }
             inspectedContext = true
         }
@@ -166,12 +199,16 @@ extension TextInserter {
                 Log.write("insert: ax selectedText not settable")
                 return nil
             }
-            guard AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, payload as CFString) == .success else {
-                Log.write("insert: ax selectedText failed")
+            // Check AXValue availability BEFORE writing: if it is unavailable we
+            // cannot verify the write, and returning nil after a successful
+            // AXSelectedText write would make the caller paste the text a second
+            // time via Cmd+V.
+            guard let valueBefore else {
+                Log.write("insert: ax selectedText skipped (no AXValue to verify write)")
                 return nil
             }
-            guard let valueBefore else {
-                Log.write("insert: ax selectedText unverifiable (no AXValue)")
+            guard AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, payload as CFString) == .success else {
+                Log.write("insert: ax selectedText failed")
                 return nil
             }
             if selectedBefore == payload {
@@ -219,8 +256,16 @@ extension TextInserter {
             // whitespace and apply AX mutations asynchronously.
             if updated != current {
                 let check = waitForValueChange(element: element, from: current)
-                if !check.changed, check.valueAfter == current {
-                    Log.write("insert: ax value ignored (value unchanged after \(check.elapsedMs)ms)")
+                if !check.changed {
+                    if check.valueAfter == nil {
+                        // AXValue was readable before the write but disappeared.
+                        // Do not optimistically report success for an unverifiable
+                        // write (apps that never expose AXValue never reach this
+                        // branch; they go through clipboard fallback).
+                        Log.write("insert: ax value unverifiable (AXValue disappeared after write)")
+                    } else {
+                        Log.write("insert: ax value ignored (value unchanged after \(check.elapsedMs)ms)")
+                    }
                     return nil
                 }
                 var caret = CFRange(location: selection.location + (payload as NSString).length, length: 0)
@@ -278,7 +323,7 @@ extension TextInserter {
     static func readSelectedText() -> String? {
         guard isAccessibilityTrusted() else { return nil }
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        guard let element = focusedElement(pid: frontPID) else { return nil }
+        guard let element = focusedElement(pid: frontPID, timeout: 0.4) else { return nil }
         AXUIElementSetMessagingTimeout(element, 0.4)
         guard let selected = stringAttribute(element, kAXSelectedTextAttribute as CFString) else {
             return nil

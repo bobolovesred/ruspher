@@ -10,6 +10,21 @@ import ApplicationServices
 enum TextInserter {
     private static let strategyCache = InsertionStrategyCache(defaults: .standard)
 
+    /// Result of an insertion attempt. The legacy Bool APIs remain available as
+    /// wrappers, but callers that need to preserve the prepared fallback text
+    /// (smart-case/auto-space) or avoid overwriting text that TextInserter
+    /// already copied to the clipboard under Secure Input should use the
+    /// `...Result` variants.
+    struct InsertResult {
+        let inserted: Bool
+        /// Text after smart-case/auto-space preparation; copy this on manual fallback.
+        let preparedText: String
+        /// True when the prepared text was already placed in the clipboard.
+        let copiedToClipboard: Bool
+        /// True when the insertion was performed via the clipboard paste path.
+        let usedClipboard: Bool
+    }
+
     static func cachedStrategy(for key: String?) -> InsertStrategy? {
         strategyCache.strategy(for: key)
     }
@@ -65,10 +80,27 @@ enum TextInserter {
         smartCase: Bool = true,
         protectedTerms: [String] = []
     ) -> Bool {
-        guard !text.isEmpty else { return true }
+        insertWithResult(
+            text,
+            autoSpace: autoSpace,
+            smartCase: smartCase,
+            protectedTerms: protectedTerms
+        ).inserted
+    }
+
+    @discardableResult
+    static func insertWithResult(
+        _ text: String,
+        autoSpace: Bool = true,
+        smartCase: Bool = true,
+        protectedTerms: [String] = []
+    ) -> InsertResult {
+        guard !text.isEmpty else {
+            return InsertResult(inserted: true, preparedText: "", copiedToClipboard: false, usedClipboard: false)
+        }
         guard isAccessibilityTrusted() else {
             Log.write("insert: accessibility not granted")
-            return false
+            return InsertResult(inserted: false, preparedText: text, copiedToClipboard: false, usedClipboard: false)
         }
 
         let frontApp = FrontAppSnapshot.captureCurrent()
@@ -82,7 +114,7 @@ enum TextInserter {
             smartCase: effectiveSmartCase,
             protectedTerms: protectedTerms
         )
-        return finalizeInsertSync(
+        return finalizeInsertSyncResult(
             axOutcome: axOutcome,
             frontPID: frontApp.pid,
             autoSpace: effectiveAutoSpace,
@@ -101,14 +133,34 @@ enum TextInserter {
         protectedTerms: [String] = [],
         completion: @escaping (Bool) -> Void
     ) {
+        insertAsyncWithResult(
+            text,
+            autoSpace: autoSpace,
+            smartCase: smartCase,
+            protectedTerms: protectedTerms
+        ) { result in
+            completion(result.inserted)
+        }
+    }
+
+    /// Same as `insertAsync`, but reports the prepared fallback text and whether
+    /// it was already copied to the clipboard (Secure Input), so callers do not
+    /// overwrite the prepared text with the raw transcript.
+    static func insertAsyncWithResult(
+        _ text: String,
+        autoSpace: Bool = true,
+        smartCase: Bool = true,
+        protectedTerms: [String] = [],
+        completion: @escaping (InsertResult) -> Void
+    ) {
         let runOnMain = {
             guard !text.isEmpty else {
-                completion(true)
+                completion(InsertResult(inserted: true, preparedText: "", copiedToClipboard: false, usedClipboard: false))
                 return
             }
             guard isAccessibilityTrusted() else {
                 Log.write("insert: accessibility not granted")
-                completion(false)
+                completion(InsertResult(inserted: false, preparedText: text, copiedToClipboard: false, usedClipboard: false))
                 return
             }
 
@@ -128,7 +180,7 @@ enum TextInserter {
                     smartCase: effectiveSmartCase,
                     protectedTerms: protectedTerms
                 )
-                finalizeInsertAsync(
+                finalizeInsertAsyncResult(
                     axOutcome: axOutcome,
                     frontPID: frontApp.pid,
                     autoSpace: effectiveAutoSpace,
@@ -147,7 +199,7 @@ enum TextInserter {
                     protectedTerms: protectedTerms
                 )
                 DispatchQueue.main.async {
-                    finalizeInsertAsync(
+                    finalizeInsertAsyncResult(
                         axOutcome: axOutcome,
                         frontPID: frontApp.pid,
                         autoSpace: effectiveAutoSpace,
@@ -171,15 +223,27 @@ enum TextInserter {
         precedingNonSpace: Character?,
         protectedTerms: [String] = []
     ) -> String {
-        guard let precedingNonSpace, let first = text.first, first.isUppercase else {
-            return text
-        }
+        guard let precedingNonSpace else { return text }
         let sentenceEnders: Set<Character> = [".", "!", "?", "…", ":", "\n", "\r"]
         if sentenceEnders.contains(precedingNonSpace) {
             return text
         }
 
-        let firstWord = String(text.prefix { $0.isLetter || $0.isNumber || $0 == "'" || $0 == "’" })
+        // Skip leading quotes/emoji/punctuation so `"Hello` and `😀Hello` are
+        // still smart-cased, instead of bailing out because `text.first` is not
+        // an uppercase letter.
+        guard let letterIndex = text.firstIndex(where: { $0.isLetter }) else { return text }
+        if letterIndex > text.startIndex {
+            let prefix = text[..<letterIndex]
+            // Preserve digit-prefixed tokens like "3D"; only leading
+            // punctuation/quotes/emoji are transparent prefixes.
+            if prefix.contains(where: { $0.isNumber }) { return text }
+        }
+        let firstLetter = text[letterIndex]
+        guard firstLetter.isUppercase else { return text }
+
+        let wordSlice = text[letterIndex...]
+        let firstWord = String(wordSlice.prefix { $0.isLetter || $0.isNumber || $0 == "'" || $0 == "’" })
         if firstWord.count > 1, firstWord.dropFirst().contains(where: \.isUppercase) {
             return text
         }
@@ -187,13 +251,15 @@ enum TextInserter {
         if englishI.contains(firstWord) {
             return text
         }
+        let remainder = String(wordSlice)
         for term in protectedTerms where !term.isEmpty {
-            if matchesProtectedTermPrefix(text, term: term) {
+            if matchesProtectedTermPrefix(remainder, term: term) {
                 return text
             }
         }
 
-        return first.lowercased() + text.dropFirst()
+        let afterIndex = text.index(after: letterIndex)
+        return String(text[..<letterIndex]) + String(firstLetter).lowercased() + String(text[afterIndex...])
     }
 
     /// Ensures a protected term like `"Go"` protects `"Go"` and `"Go,"`
@@ -206,17 +272,49 @@ enum TextInserter {
         return !(next.isLetter || next.isNumber || next == "_")
     }
 
-    static func applyAutoSpace(_ text: String, preceding: Character?, following: Character?) -> String {
-        guard let first = text.first, let last = text.last else { return text }
+    private static let openingDelimiters: Set<Character> = ["(", "[", "{", "«", "“", "‘", "/", "-", "–", "—"]
+    private static let attachingPunctuation: Set<Character> = [
+        ",", ".", "!", "?", ":", ";", ")", "]", "}", "»", "”", "’", "…", "-", "–", "—"
+    ]
 
-        let openingDelimiters: Set<Character> = ["(", "[", "{", "«", "\"", "'", "“", "‘", "/", "-", "–", "—"]
-        let attachingPunctuation: Set<Character> = [",", ".", "!", "?", ":", ";", ")", "]", "}", "»", "…", "-", "–", "—"]
+    private static func isOpeningDelimiterBeforeInsertion(_ char: Character, precededBy previous: Character?) -> Bool {
+        if openingDelimiters.contains(char) { return true }
+        guard char == "\"" || char == "'" else { return false }
+        // Straight quotes are ambiguous on their own. Treat them as opening at
+        // the start of the field or after whitespace/an opening delimiter, and
+        // as closing when they follow word content (`He said "Hi"| world`).
+        guard let previous else { return true }
+        if previous.isWhitespace || previous.isNewline || openingDelimiters.contains(previous) {
+            return true
+        }
+        return previous == "\"" || previous == "'"
+    }
+
+    private static func isOpeningDelimiterAfterInsertion(_ char: Character, in text: String) -> Bool {
+        if openingDelimiters.contains(char) { return true }
+        guard char == "\"" || char == "'" else { return false }
+        // A trailing straight quote is opening if it has nothing or only a
+        // delimiter/whitespace before it (`He said "`), closing otherwise (`"Hi"`).
+        guard let previous = text.dropLast().last else { return true }
+        if previous.isWhitespace || previous.isNewline || openingDelimiters.contains(previous) {
+            return true
+        }
+        return previous == "\"" || previous == "'"
+    }
+
+    static func applyAutoSpace(
+        _ text: String,
+        preceding: Character?,
+        following: Character?,
+        precedingBefore: Character? = nil
+    ) -> String {
+        guard let first = text.first, let last = text.last else { return text }
 
         var result = text
         if let preceding,
            !preceding.isWhitespace,
            !preceding.isNewline,
-           !openingDelimiters.contains(preceding),
+           !isOpeningDelimiterBeforeInsertion(preceding, precededBy: precedingBefore),
            !first.isWhitespace,
            !first.isNewline,
            !attachingPunctuation.contains(first) {
@@ -227,7 +325,7 @@ enum TextInserter {
            (following.isLetter || following.isNumber),
            !last.isWhitespace,
            !last.isNewline,
-           !openingDelimiters.contains(last) {
+           !isOpeningDelimiterAfterInsertion(last, in: text) {
             result += " "
         }
 
