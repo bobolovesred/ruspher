@@ -53,28 +53,76 @@ struct HistoryAggregates: Codable, Equatable {
     mutating func record(_ entry: HistoryEntry, calendar: Calendar = .current) {
         let words = Self.wordCount(entry.text)
         let dur = max(0.5, entry.duration)
-
         totalCount += 1
         totalWords += words
         totalDurationSeconds += dur
-
         if words > longestDictationWords {
             longestDictationWords = words
+        }
+        // Track the duration record independently of the word record so an entry
+        // tying the word maximum with a longer duration (or a zero-word entry)
+        // still updates it.
+        if dur > longestDictationSeconds {
             longestDictationSeconds = dur
         }
-
         let dayKey = Self.dayKey(for: entry.date, calendar: calendar)
         var day = days[dayKey] ?? DayAggregate()
         day.count += 1
         day.words += words
         day.duration += dur
         days[dayKey] = day
-
         let appKey = Self.normalizedAppKey(entry.appName)
         var app = apps[appKey] ?? AppAggregate()
         app.count += 1
         app.words += words
         apps[appKey] = app
+    }
+
+    /// Removes the contribution of a deleted entry from the lifetime aggregates.
+    /// Records are recomputed from the remaining ring entries when the deleted
+    /// entry held one of them (older entries beyond the ring aren't available).
+    mutating func remove(_ entry: HistoryEntry, remainingEntries: [HistoryEntry], calendar: Calendar = .current) {
+        let words = Self.wordCount(entry.text)
+        let dur = max(0.5, entry.duration)
+        totalCount = max(0, totalCount - 1)
+        totalWords = max(0, totalWords - words)
+        totalDurationSeconds = max(0, totalDurationSeconds - dur)
+        if totalCount == 0 {
+            totalWords = 0
+            totalDurationSeconds = 0
+        }
+        let dayKey = Self.dayKey(for: entry.date, calendar: calendar)
+        if var day = days[dayKey] {
+            day.count = max(0, day.count - 1)
+            day.words = max(0, day.words - words)
+            day.duration = max(0, day.duration - dur)
+            if day.count == 0 {
+                days.removeValue(forKey: dayKey)
+            } else {
+                days[dayKey] = day
+            }
+        }
+        let appKey = Self.normalizedAppKey(entry.appName)
+        if var app = apps[appKey] {
+            app.count = max(0, app.count - 1)
+            app.words = max(0, app.words - words)
+            if app.count == 0 {
+                apps.removeValue(forKey: appKey)
+            } else {
+                apps[appKey] = app
+            }
+        }
+        let wasWordRecord = words > 0 && words >= longestDictationWords
+        let wasDurationRecord = dur > 0 && dur >= longestDictationSeconds - 0.000_001
+        if wasWordRecord || wasDurationRecord {
+            let remaining = Self.seed(from: remainingEntries, calendar: calendar)
+            if wasWordRecord {
+                longestDictationWords = remaining.longestDictationWords
+            }
+            if wasDurationRecord {
+                longestDictationSeconds = remaining.longestDictationSeconds
+            }
+        }
     }
 
     static func seed(from entries: [HistoryEntry], calendar: Calendar = .current) -> HistoryAggregates {
@@ -89,7 +137,6 @@ struct HistoryAggregates: Codable, Equatable {
 final class HistoryStore: ObservableObject {
     @Published var entries: [HistoryEntry] = []
     @Published private(set) var aggregates: HistoryAggregates = HistoryAggregates()
-
     private let limit: Int
     private let fileURL: URL
     private let statsURL: URL
@@ -119,7 +166,6 @@ final class HistoryStore: ObservableObject {
     ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-
         let entry = HistoryEntry(
             date: date,
             text: trimmed,
@@ -137,11 +183,13 @@ final class HistoryStore: ObservableObject {
         saveAggregates()
     }
 
+    /// Deletes one recent entry and subtracts its contribution from lifetime stats.
     func delete(_ id: UUID) {
-        let countBefore = entries.count
-        entries.removeAll { $0.id == id }
-        guard entries.count != countBefore else { return }
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        let removed = entries.remove(at: index)
+        aggregates.remove(removed, remainingEntries: entries)
         saveEntries()
+        saveAggregates()
     }
 
     /// Clears recent history items. Lifetime stats are preserved by default so
@@ -156,18 +204,72 @@ final class HistoryStore: ObservableObject {
     }
 
     private func load() {
-        if let data = try? Data(contentsOf: fileURL),
-           let decoded = try? JSONDecoder().decode([HistoryEntry].self, from: data) {
-            entries = decoded
+        let fm = FileManager.default
+        if fm.fileExists(atPath: fileURL.path) {
+            do {
+                let data = try Data(contentsOf: fileURL)
+                do {
+                    let decoded = try JSONDecoder().decode([HistoryEntry].self, from: data)
+                    if decoded.count > limit {
+                        // Newest entries are stored first (see `add`).
+                        entries = Array(decoded.prefix(limit))
+                        Log.write("HistoryStore: trimmed history.json from \(decoded.count) to \(limit) entries")
+                        saveEntries()
+                    } else {
+                        entries = decoded
+                    }
+                } catch {
+                    Log.write("HistoryStore: failed to decode history.json: \(error.localizedDescription)")
+                    quarantineCorruptFile(at: fileURL, description: "history.json")
+                    entries = []
+                }
+            } catch {
+                Log.write("HistoryStore: failed to read history.json: \(error.localizedDescription)")
+            }
         }
-
-        if let data = try? Data(contentsOf: statsURL),
-           let decoded = try? JSONDecoder().decode(HistoryAggregates.self, from: data) {
-            aggregates = decoded
-        } else if !entries.isEmpty {
+        if fm.fileExists(atPath: statsURL.path) {
+            do {
+                let data = try Data(contentsOf: statsURL)
+                do {
+                    aggregates = try JSONDecoder().decode(HistoryAggregates.self, from: data)
+                } catch {
+                    Log.write("HistoryStore: failed to decode stats.json: \(error.localizedDescription)")
+                    quarantineCorruptFile(at: statsURL, description: "stats.json")
+                    seedAggregatesIfNeeded()
+                }
+            } catch {
+                Log.write("HistoryStore: failed to read stats.json: \(error.localizedDescription)")
+            }
+        } else {
             // One-time seed from existing history.json so current users keep their stats.
-            aggregates = HistoryAggregates.seed(from: entries)
-            saveAggregates()
+            seedAggregatesIfNeeded()
+        }
+    }
+
+    private func seedAggregatesIfNeeded() {
+        guard !entries.isEmpty else { return }
+        aggregates = HistoryAggregates.seed(from: entries)
+        saveAggregates()
+    }
+
+    /// Preserves a corrupt JSON file next to the original before it can be
+    /// overwritten by a fresh save, so user data stays recoverable.
+    private func quarantineCorruptFile(at url: URL, description: String) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return }
+        let stamp = Int(Date().timeIntervalSince1970)
+        var backup = url.deletingLastPathComponent()
+            .appendingPathComponent("\(url.lastPathComponent).corrupt-\(stamp)")
+        if fm.fileExists(atPath: backup.path) {
+            backup = url.deletingLastPathComponent()
+                .appendingPathComponent("\(url.lastPathComponent).corrupt-\(stamp)-\(UUID().uuidString.prefix(8))")
+        }
+        do {
+            try fm.copyItem(at: url, to: backup)
+            Log.write("HistoryStore: backed up corrupt \(description) to \(backup.lastPathComponent)")
+            try? fm.removeItem(at: url)
+        } catch {
+            Log.write("HistoryStore: failed to back up corrupt \(description): \(error.localizedDescription)")
         }
     }
 
@@ -180,12 +282,22 @@ final class HistoryStore: ObservableObject {
         let targetURL = fileURL
         writeQueue.async {
             let encoder = JSONEncoder()
-            guard let data = try? encoder.encode(snapshot) else { return }
-            try? FileManager.default.createDirectory(
-                at: targetURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try? data.write(to: targetURL, options: .atomic)
+            let data: Data
+            do {
+                data = try encoder.encode(snapshot)
+            } catch {
+                Log.write("HistoryStore: failed to encode history: \(error.localizedDescription)")
+                return
+            }
+            do {
+                try FileManager.default.createDirectory(
+                    at: targetURL.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                try data.write(to: targetURL, options: .atomic)
+            } catch {
+                Log.write("HistoryStore: failed to write history.json: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -195,12 +307,22 @@ final class HistoryStore: ObservableObject {
         writeQueue.async {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            guard let data = try? encoder.encode(snapshot) else { return }
-            try? FileManager.default.createDirectory(
-                at: targetURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try? data.write(to: targetURL, options: .atomic)
+            let data: Data
+            do {
+                data = try encoder.encode(snapshot)
+            } catch {
+                Log.write("HistoryStore: failed to encode aggregates: \(error.localizedDescription)")
+                return
+            }
+            do {
+                try FileManager.default.createDirectory(
+                    at: targetURL.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                try data.write(to: targetURL, options: .atomic)
+            } catch {
+                Log.write("HistoryStore: failed to write stats.json: \(error.localizedDescription)")
+            }
         }
     }
 }
