@@ -3,7 +3,7 @@ import Foundation
 
 /// Single target for menu items, URL-scheme commands, global hotkeys and panel
 /// callbacks. Keeps AppKit selectors out of `AppDelegate` and `AppComposition`.
-final class AppCommandRouter: NSObject {
+final class AppCommandRouter: NSObject, AppCommandTarget {
     private let state: AppState
     private let dictation: DictationCoordinator
     private let models: ModelCoordinator
@@ -88,12 +88,19 @@ final class AppCommandRouter: NSObject {
 
     // MARK: - Panels
 
+    /// Panels steal focus from the target app, so they may only be opened while
+    /// no dictation operation is in flight.
+    static func canTogglePanel(phase: DictationCoordinator.Phase) -> Bool {
+        phase == .idle
+    }
+
     @objc func toggleQuickHistory() {
-        guard dictation.phase == .idle else { return }
+        guard Self.canTogglePanel(phase: dictation.phase) else { return }
         quickHistory.toggle()
     }
 
     @objc func toggleScratchpad() {
+        guard Self.canTogglePanel(phase: dictation.phase) else { return }
         scratchpad.toggle()
     }
 
@@ -144,29 +151,10 @@ final class AppCommandRouter: NSObject {
     func handle(url: URL) {
         guard let parsed = AppURLRouter.parse(url) else { return }
         Log.write("url action=\(parsed.action)")
-        switch parsed.command {
-        case .dictate?:
-            toggleDictation()
-        case .translate?:
-            toggleTranslateDictation()
-        case .command?:
-            toggleCommandMode()
-        case .pasteLast?:
-            pasteLastTranscript()
-        case .quickHistory?:
-            toggleQuickHistory()
-        case .scratchpad?:
-            toggleScratchpad()
-        case .settings?:
-            openSettings()
-        case .stats?:
-            openStats()
-        case .models?:
-            openModels()
-        case .transcribeFile?:
-            transcribeAudioFile()
-        case .none:
+        guard let command = parsed.command else {
             Log.write("url action ignored: \(parsed.action)")
+            return
         }
+        AppURLRouter.dispatch(command, to: self)
     }
 }

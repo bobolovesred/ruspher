@@ -129,8 +129,12 @@ final class WindowRouter: NSObject, NSWindowDelegate {
     }
 
     func closeOnboarding() {
-        onboardingWindow?.close()
+        guard let window = onboardingWindow else { return }
+        // Detach first so the delegate callback from close() cannot fire the
+        // completion twice; finish the bookkeeping explicitly below.
         onboardingWindow = nil
+        window.close()
+        onboardingDidClose()
     }
 
     func finishOnboarding() {
@@ -148,13 +152,13 @@ final class WindowRouter: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window == onboardingWindow else { return }
-        preferences.didCompleteOnboarding = true
         onboardingWindow = nil
-        onOnboardingWindowClosed?()
+        onboardingDidClose()
     }
 
-    func refreshOnboardingTitle() {
-        onboardingWindow?.title = L10n.tr("onboarding.window_title")
+    private func onboardingDidClose() {
+        preferences.didCompleteOnboarding = true
+        onOnboardingWindowClosed?()
     }
 
     // MARK: - Permissions helpers
