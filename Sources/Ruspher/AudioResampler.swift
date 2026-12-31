@@ -3,6 +3,7 @@ import Foundation
 
 enum AudioResamplerError: LocalizedError, Equatable {
     case converterUnavailable(sourceRate: Double, targetRate: Double)
+    case invalidDuration(TimeInterval)
     case bufferAllocationFailed
     case conversionFailed(String)
 
@@ -10,6 +11,8 @@ enum AudioResamplerError: LocalizedError, Equatable {
         switch self {
         case .converterUnavailable(let src, let dst):
             return "Unable to create audio converter (\(Int(src)) Hz → \(Int(dst)) Hz)"
+        case .invalidDuration(let seconds):
+            return "Invalid maximum audio duration: \(seconds)"
         case .bufferAllocationFailed:
             return "Unable to allocate audio resampling buffer"
         case .conversionFailed(let detail):
@@ -85,11 +88,14 @@ enum AudioResampler {
         from sourceRate: Double,
         to targetRate: Double = targetSampleRate
     ) throws -> [Float] {
-        guard !input.isEmpty else { return [] }
-        guard sourceRate > 0, targetRate > 0 else {
+        guard sourceRate.isFinite, targetRate.isFinite, sourceRate > 0, targetRate > 0 else {
             throw AudioResamplerError.converterUnavailable(sourceRate: sourceRate, targetRate: targetRate)
         }
+        guard !input.isEmpty else { return [] }
         guard abs(sourceRate - targetRate) > 1 else { return input }
+        guard input.count <= Int(AVAudioFrameCount.max) else {
+            throw AudioResamplerError.bufferAllocationFailed
+        }
 
         guard
             let sourceFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sourceRate, channels: 1, interleaved: false),
@@ -108,7 +114,11 @@ enum AudioResampler {
         }
 
         let ratio = targetRate / sourceRate
-        let capacity = AVAudioFrameCount(ceil(Double(input.count) * ratio) + 4096)
+        let capacityDouble = ceil(Double(input.count) * ratio) + 4096
+        guard capacityDouble.isFinite, capacityDouble > 0, capacityDouble <= Double(AVAudioFrameCount.max) else {
+            throw AudioResamplerError.bufferAllocationFailed
+        }
+        let capacity = AVAudioFrameCount(capacityDouble)
         guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else {
             throw AudioResamplerError.bufferAllocationFailed
         }
@@ -160,15 +170,27 @@ final class StreamingAudioResampler {
     private(set) var conversionError: Error?
 
     init(sourceRate: Double, targetRate: Double = AudioResampler.targetSampleRate, maxDurationSeconds: TimeInterval) throws {
-        guard sourceRate > 0, targetRate > 0 else {
+        guard sourceRate.isFinite, targetRate.isFinite, sourceRate > 0, targetRate > 0 else {
             throw AudioResamplerError.converterUnavailable(sourceRate: sourceRate, targetRate: targetRate)
+        }
+        guard maxDurationSeconds.isFinite, maxDurationSeconds > 0 else {
+            throw AudioResamplerError.invalidDuration(maxDurationSeconds)
+        }
+        let maxSamplesDouble = targetRate * maxDurationSeconds
+        guard maxSamplesDouble.isFinite, maxSamplesDouble >= 0, maxSamplesDouble <= Double(Int.max) else {
+            throw AudioResamplerError.bufferAllocationFailed
         }
         self.sourceRate = sourceRate
         self.targetRate = targetRate
-        self.maxOutputSamples = Int(targetRate * maxDurationSeconds)
+        self.maxOutputSamples = Int(maxSamplesDouble)
         self.needsConversion = abs(sourceRate - targetRate) > 1
-        // Pre-allocate ~15s of 16 kHz PCM so short dictations avoid repeated array doublings.
-        self.outputSamples.reserveCapacity(min(self.maxOutputSamples, Int(targetRate * 15)))
+        // Pre-allocate ~15s of target-rate PCM so short dictations avoid repeated
+        // array doublings without reserving an unbounded buffer for huge durations.
+        let preallocDouble = min(maxSamplesDouble, targetRate * 15)
+        let prealloc = preallocDouble.isFinite && preallocDouble > 0
+            ? Int(min(preallocDouble, Double(Int.max)))
+            : 0
+        self.outputSamples.reserveCapacity(min(prealloc, self.maxOutputSamples))
 
         if needsConversion {
             guard
@@ -221,6 +243,17 @@ final class StreamingAudioResampler {
         guard !monoChunk.isEmpty else { return }
         inputFramesProcessed += monoChunk.count
         monoChunk.withUnsafeBufferPointer { appendMonoSamples($0) }
+    }
+
+    /// Returns the currently accumulated 16 kHz output and empties the internal
+    /// buffer without flushing the converter. Intended for streaming consumers
+    /// (`AudioFile.loadStreaming`) so output can be handed off incrementally.
+    func drainAvailableSamples() -> [Float] {
+        guard !outputSamples.isEmpty else { return [] }
+        if conversionError != nil { return [] }
+        var drained: [Float] = []
+        swap(&drained, &outputSamples)
+        return drained
     }
 
     /// Flushes any remaining samples buffered inside `AVAudioConverter` and returns the 16 kHz PCM.
@@ -286,7 +319,14 @@ final class StreamingAudioResampler {
         inBuffer.frameLength = inFrames
         inBuffer.floatChannelData![0].update(from: base, count: samples.count)
 
-        let expectedOut = AVAudioFrameCount(ceil(Double(samples.count) * (targetRate / sourceRate)) + 128)
+        let expectedOutDouble = ceil(Double(samples.count) * (targetRate / sourceRate)) + 128
+        guard expectedOutDouble.isFinite,
+              expectedOutDouble > 0,
+              expectedOutDouble <= Double(AVAudioFrameCount.max) else {
+            conversionError = AudioResamplerError.bufferAllocationFailed
+            return
+        }
+        let expectedOut = AVAudioFrameCount(expectedOutDouble)
         guard let outBuffer = ensureOutputBuffer(format: targetFormat, minCapacity: expectedOut) else {
             conversionError = AudioResamplerError.bufferAllocationFailed
             return

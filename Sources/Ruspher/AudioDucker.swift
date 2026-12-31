@@ -11,8 +11,22 @@ final class AudioDucker {
         let duckedVolume: Float32
     }
 
+    static let minimumDuckableVolume: Float32 = 0.08
+    static let restoreTolerance: Float32 = 0.03
+
     private var saved: SavedState?
-    private let queue = DispatchQueue(label: "dev.ruspher.ducker", qos: .userInteractive)
+    let queue = DispatchQueue(label: "dev.ruspher.ducker", qos: .userInteractive)
+    private let queueKey = DispatchSpecificKey<UInt8>()
+    private var defaultDeviceListener: AudioObjectPropertyListenerBlock?
+
+    init() {
+        queue.setSpecific(key: queueKey, value: 1)
+        installDefaultDeviceListener()
+    }
+
+    deinit {
+        removeDefaultDeviceListener()
+    }
 
     func duck() {
         queue.async { [weak self] in
@@ -27,19 +41,46 @@ final class AudioDucker {
     }
 
     /// Blocks briefly so volume is restored before `_exit(0)`.
+    /// Safe to call even when already executing on the ducker queue.
     func restoreSync() {
-        queue.sync {
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
             performRestore()
+        } else {
+            queue.sync {
+                performRestore()
+            }
         }
     }
+
+    // MARK: - Pure volume helpers (testable)
+
+    /// Returns the ducked target volume for a given current volume, or `nil`
+    /// when the current volume is already too low to duck safely.
+    static func duckedVolume(for current: Float32) -> Float32? {
+        guard current.isFinite, current > minimumDuckableVolume else { return nil }
+        return max(0, min(1, min(current * 0.2, 0.12)))
+    }
+
+    /// Returns the volume to restore, or `nil` when the user manually changed
+    /// the device volume during dictation (so we should not overwrite it).
+    static func restoredVolume(
+        original: Float32,
+        current: Float32,
+        ducked: Float32,
+        tolerance: Float32 = restoreTolerance
+    ) -> Float32? {
+        guard current.isFinite, abs(current - ducked) <= tolerance else { return nil }
+        return max(0, min(1, original))
+    }
+
+    // MARK: - Queue-confined state transitions
 
     private func performDuck() {
         guard saved == nil else { return }
         guard let deviceID = defaultOutputDevice() else { return }
         guard !isMuted(deviceID) else { return }
-        guard let current = volume(of: deviceID), current > 0.08 else { return }
-
-        let target = min(current * 0.2, 0.12)
+        guard let current = volume(of: deviceID),
+              let target = Self.duckedVolume(for: current) else { return }
         guard setVolume(target, on: deviceID) else { return }
 
         saved = SavedState(
@@ -55,17 +96,70 @@ final class AudioDucker {
         saved = nil
 
         // Respect manual volume adjustments made by the user during dictation.
-        if let current = volume(of: state.deviceID),
-           abs(current - state.duckedVolume) > 0.03 {
+        guard let current = volume(of: state.deviceID) else { return }
+        guard let target = Self.restoredVolume(
+            original: state.originalVolume,
+            current: current,
+            ducked: state.duckedVolume
+        ) else {
             Log.write(String(format: "audio duck restore skipped (user changed volume to %.2f)", current))
             return
         }
 
-        _ = setVolume(state.originalVolume, on: state.deviceID)
-        Log.write(String(format: "audio duck restore: %.2f", state.originalVolume))
+        _ = setVolume(target, on: state.deviceID)
+        Log.write(String(format: "audio duck restore: %.2f", target))
+    }
+
+    private func handleDefaultOutputDeviceChange() {
+        guard let state = saved else { return }
+        guard let currentDevice = defaultOutputDevice() else {
+            performRestore()
+            return
+        }
+        guard currentDevice != state.deviceID else { return }
+
+        Log.write("audio duck: default output device changed; transferring duck")
+        performRestore()
+        performDuck()
     }
 
     // MARK: - CoreAudio helpers
+
+    private func installDefaultDeviceListener() {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            self?.handleDefaultOutputDeviceChange()
+        }
+        let status = AudioObjectAddPropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            queue,
+            block
+        )
+        if status == noErr {
+            defaultDeviceListener = block
+        }
+    }
+
+    private func removeDefaultDeviceListener() {
+        guard let block = defaultDeviceListener else { return }
+        defaultDeviceListener = nil
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        _ = AudioObjectRemovePropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            queue,
+            block
+        )
+    }
 
     private func defaultOutputDevice() -> AudioDeviceID? {
         var deviceID = AudioDeviceID(0)
