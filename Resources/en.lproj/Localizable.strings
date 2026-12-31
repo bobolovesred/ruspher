@@ -285,6 +285,7 @@
 "about.update.private" = "Repository is private — GitHub API is unavailable without a token.";
 "about.update.failed" = "Failed to check: %@";
 "about.update.invalid_response" = "Invalid server response";
+"about.update.rate_limited" = "GitHub API rate limit exceeded — try again later.";
 "about.update.check_button" = "Check for Updates";
 "about.show_log" = "Show Log in Finder";
 

@@ -91,6 +91,19 @@ enum UpdateChecker {
                 return
             }
 
+            let remaining = http.value(forHTTPHeaderField: "x-ratelimit-remaining")
+            let retryAfter = http.value(forHTTPHeaderField: "Retry-After")
+            if Self.isRateLimited(
+                statusCode: http.statusCode,
+                remaining: remaining,
+                retryAfter: retryAfter,
+                body: data
+            ) {
+                Log.write("update check: HTTP \(http.statusCode) rate limited")
+                finish(.failed(L10n.tr("about.update.rate_limited")), false)
+                return
+            }
+
             if http.statusCode == 404 || http.statusCode == 401 || http.statusCode == 403 {
                 Log.write("update check: HTTP \(http.statusCode) (repo private or no releases)")
                 finish(.unavailablePrivateOrNotFound, true)
@@ -136,6 +149,27 @@ enum UpdateChecker {
 
     static func isVersion(_ candidate: String, newerThan current: String) -> Bool {
         compareParsedVersions(parseVersion(candidate), parseVersion(current)) == .orderedDescending
+    }
+
+    /// GitHub returns 403 for both private/not-found repos and for exhausted
+    /// unauthenticated API rate limits (60 req/h per IP). Treat rate limits as
+    /// a transient failure instead of claiming the repository is private.
+    static func isRateLimited(
+        statusCode: Int,
+        remaining: String?,
+        retryAfter: String?,
+        body: Data?
+    ) -> Bool {
+        guard statusCode == 403 || statusCode == 429 else { return false }
+        if statusCode == 429 { return true }
+        if remaining?.trimmingCharacters(in: .whitespacesAndNewlines) == "0" { return true }
+        if retryAfter != nil { return true }
+        if let body,
+           let text = String(data: body, encoding: .utf8)?.lowercased(),
+           text.contains("rate limit") {
+            return true
+        }
+        return false
     }
 
     private struct ParsedVersion {

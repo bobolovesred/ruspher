@@ -285,6 +285,7 @@
 "about.update.private" = "Репозиторий приватный — GitHub API недоступен без токена.";
 "about.update.failed" = "Не удалось проверить: %@";
 "about.update.invalid_response" = "Некорректный ответ сервера";
+"about.update.rate_limited" = "Превышен лимит запросов GitHub API — попробуйте позже.";
 "about.update.check_button" = "Проверить обновления";
 "about.show_log" = "Показать лог в Finder";
 

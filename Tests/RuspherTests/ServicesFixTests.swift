@@ -749,4 +749,14 @@ final class ServicesFixTests: XCTestCase {
         let decoded = try JSONDecoder().decode([AppProfile].self, from: data)
         XCTAssertEqual(decoded, profiles)
     }
+
+    func testUpdateCheckerRateLimitIsNotPrivateRepo() {
+        let body = Data("{\"message\":\"API rate limit exceeded\"}".utf8)
+        XCTAssertTrue(UpdateChecker.isRateLimited(statusCode: 403, remaining: "0", retryAfter: nil, body: nil))
+        XCTAssertTrue(UpdateChecker.isRateLimited(statusCode: 403, remaining: nil, retryAfter: "60", body: nil))
+        XCTAssertTrue(UpdateChecker.isRateLimited(statusCode: 403, remaining: nil, retryAfter: nil, body: body))
+        XCTAssertTrue(UpdateChecker.isRateLimited(statusCode: 429, remaining: nil, retryAfter: nil, body: nil))
+        XCTAssertFalse(UpdateChecker.isRateLimited(statusCode: 403, remaining: "10", retryAfter: nil, body: Data("{\"message\":\"Forbidden\"}".utf8)))
+        XCTAssertFalse(UpdateChecker.isRateLimited(statusCode: 404, remaining: "0", retryAfter: nil, body: nil))
+    }
 }
