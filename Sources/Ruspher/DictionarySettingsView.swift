@@ -1,6 +1,16 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import Foundation
+
+/// Pure helpers for Settings → Dictionary export/filtering.
+enum DictionaryRules {
+    /// Rules with a non-blank source phrase; blank rows are ignored by the engine
+    /// and should not be exported or enable the Export button.
+    static func exportable(_ rules: [Replacement]) -> [Replacement] {
+        rules.filter { !$0.from.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+}
 
 extension SettingsRootView {
     var dictionary: some View {
@@ -14,7 +24,7 @@ extension SettingsRootView {
                     }
                     RSSecondaryButton(
                         title: L10n.tr("dict.export"),
-                        isEnabled: !state.settings.replacements.isEmpty,
+                        isEnabled: !exportableRules.isEmpty,
                         compact: true
                     ) {
                         exportDictionary()
@@ -25,7 +35,7 @@ extension SettingsRootView {
             if let dictionaryStatus {
                 Text(dictionaryStatus)
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.muted)
             }
 
             SettingsSectionGroup(
@@ -35,22 +45,31 @@ extension SettingsRootView {
                 VStack(spacing: 0) {
                     ForEach($state.settings.replacements) { $rule in
                         HStack(spacing: 10) {
-                            TextField(L10n.tr("dict.from_placeholder"), text: $rule.from)
-                                .textFieldStyle(.roundedBorder)
+                            TextField(
+                                L10n.tr("dict.from_placeholder"),
+                                text: ruleFieldBinding($rule.from)
+                            )
+                            .textFieldStyle(.roundedBorder)
                             Image(systemName: "arrow.right")
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(.tertiary)
-                            TextField(L10n.tr("dict.to_placeholder"), text: $rule.to)
-                                .textFieldStyle(.roundedBorder)
+                                .accessibilityHidden(true)
+                            TextField(
+                                L10n.tr("dict.to_placeholder"),
+                                text: ruleFieldBinding($rule.to)
+                            )
+                            .textFieldStyle(.roundedBorder)
                             Button {
+                                dictionaryStatus = nil
                                 state.settings.replacements.removeAll { $0.id == rule.id }
                             } label: {
                                 Image(systemName: "trash")
                                     .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(palette.muted)
                             }
                             .buttonStyle(.borderless)
                             .help(L10n.tr("dict.delete_rule"))
+                            .accessibilityLabel(L10n.tr("dict.delete_rule"))
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
@@ -59,6 +78,7 @@ extension SettingsRootView {
                     }
 
                     Button {
+                        dictionaryStatus = nil
                         state.settings.replacements.append(Replacement(from: "", to: ""))
                     } label: {
                         HStack(spacing: 6) {
@@ -78,14 +98,35 @@ extension SettingsRootView {
         }
     }
 
+    private var exportableRules: [Replacement] {
+        DictionaryRules.exportable(state.settings.replacements)
+    }
+
+    /// Wraps a rule field binding so manually editing a rule clears any stale
+    /// import/export status message.
+    private func ruleFieldBinding(_ binding: Binding<String>) -> Binding<String> {
+        Binding(
+            get: { binding.wrappedValue },
+            set: { newValue in
+                binding.wrappedValue = newValue
+                dictionaryStatus = nil
+            }
+        )
+    }
+
     private func exportDictionary() {
+        let cleaned = exportableRules
+        guard !cleaned.isEmpty else {
+            dictionaryStatus = nil
+            return
+        }
+
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "ruspher-dictionary.json"
         panel.allowedContentTypes = [.json]
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
-        let cleaned = state.settings.replacements.filter { !$0.from.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {

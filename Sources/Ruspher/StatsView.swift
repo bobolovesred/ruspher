@@ -31,7 +31,10 @@ struct DictationStats {
     let averageWordsPerDictation: Int
     let longestDictationWords: Int
     let longestDictationSeconds: Double
+    /// Lifetime best single-day word count (used by the records card).
     let bestDayWords: Int
+    /// Best single-day word count within `lastSevenDays` (used by the weekly chart).
+    let weekPeakWords: Int
     let lastSevenDays: [DayBucket]
     let topApps: [AppBucket]
 
@@ -136,6 +139,7 @@ struct DictationStats {
 
         let avgWords = totalCount == 0 ? 0 : Int((Double(totalWords) / Double(totalCount)).rounded())
         let bestDayWords = aggregates.days.values.map(\.words).max() ?? 0
+        let weekPeakWords = lastSevenDays.map(\.words).max() ?? 0
 
         return DictationStats(
             totalCount: totalCount,
@@ -151,6 +155,7 @@ struct DictationStats {
             longestDictationWords: longestWords,
             longestDictationSeconds: longestDuration,
             bestDayWords: bestDayWords,
+            weekPeakWords: weekPeakWords,
             lastSevenDays: lastSevenDays,
             topApps: topApps
         )
@@ -194,6 +199,8 @@ private enum AppIconResolver {
 struct StatsDashboardView: View {
     @ObservedObject var state: AppState
     @ObservedObject var history: HistoryStore
+    @State private var stats: DictationStats
+    @State private var hoveredDayID: Date? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: RSPalette { RSPalette(colorScheme: colorScheme) }
@@ -206,8 +213,10 @@ struct StatsDashboardView: View {
         return formatter
     }()
 
-    private var stats: DictationStats {
-        DictationStats.compute(from: history.aggregates)
+    init(state: AppState, history: HistoryStore) {
+        _state = ObservedObject(wrappedValue: state)
+        _history = ObservedObject(wrappedValue: history)
+        _stats = State(initialValue: DictationStats.compute(from: history.aggregates))
     }
 
     var body: some View {
@@ -223,6 +232,15 @@ struct StatsDashboardView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: history.aggregates) { _, aggregates in
+            stats = DictationStats.compute(from: aggregates)
+        }
+        .onChange(of: history.entries) { _, _ in
+            stats = DictationStats.compute(from: history.aggregates)
+        }
+        .onChange(of: state.settings.appLanguage) { _, _ in
+            stats = DictationStats.compute(from: history.aggregates)
+        }
     }
 
     // MARK: - Header
@@ -381,7 +399,7 @@ struct StatsDashboardView: View {
 
             Text(detail)
                 .font(.system(size: 11))
-                .foregroundStyle(palette.muted.opacity(0.82))
+                .foregroundStyle(palette.muted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
         }
@@ -401,7 +419,7 @@ struct StatsDashboardView: View {
     private var activityCard: some View {
         let weekMax = max(1, stats.lastSevenDays.map(\.words).max() ?? 1)
         let weekTotal = stats.lastSevenDays.reduce(0) { $0 + $1.words }
-        let hoveredDay = stats.lastSevenDays.first { $0.id == state.hoveredStatsDayID }
+        let hoveredDay = stats.lastSevenDays.first { $0.id == hoveredDayID }
 
         return SettingsSectionGroup(title: L10n.tr("stats.week.title")) {
             VStack(alignment: .leading, spacing: 10) {
@@ -425,10 +443,10 @@ struct StatsDashboardView: View {
 
                     Spacer(minLength: 8)
 
-                    if stats.bestDayWords > 0 {
-                        Text(L10n.tr("stats.week.peak", formatNumber(stats.bestDayWords)))
+                    if stats.weekPeakWords > 0 {
+                        Text(L10n.tr("stats.week.peak", formatNumber(stats.weekPeakWords)))
                             .font(.system(size: 11))
-                            .foregroundStyle(palette.muted.opacity(0.82))
+                            .foregroundStyle(palette.muted)
                             .monospacedDigit()
                     }
                 }
@@ -437,7 +455,7 @@ struct StatsDashboardView: View {
 
                 HStack(alignment: .bottom, spacing: 8) {
                     ForEach(stats.lastSevenDays) { day in
-                        let isHovered = state.hoveredStatsDayID == day.id
+                        let isHovered = hoveredDayID == day.id
                         let barHeightRatio = day.words > 0
                             ? max(0.06, Double(day.words) / Double(weekMax))
                             : 0.0
@@ -486,9 +504,11 @@ struct StatsDashboardView: View {
                         .contentShape(Rectangle())
                         .onHover { hovering in
                             withAnimation(.easeOut(duration: 0.14)) {
-                                state.hoveredStatsDayID = hovering
-                                    ? day.id
-                                    : (state.hoveredStatsDayID == day.id ? nil : state.hoveredStatsDayID)
+                                if hovering {
+                                    hoveredDayID = day.id
+                                } else if hoveredDayID == day.id {
+                                    hoveredDayID = nil
+                                }
                             }
                         }
                     }

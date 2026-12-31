@@ -20,6 +20,58 @@ extension Color {
     }
 }
 
+// MARK: - Contrast & theme tokens
+
+/// WCAG 2.1 contrast helpers and the raw hex values for the palette surfaces
+/// where muted text is rendered. Kept as hex constants so tests can verify
+/// the contrast ratios without rendering SwiftUI views.
+enum RSContrast {
+    static func relativeLuminance(hex: UInt32) -> Double {
+        let channels = [
+            Double((hex >> 16) & 0xFF) / 255.0,
+            Double((hex >> 8) & 0xFF) / 255.0,
+            Double(hex & 0xFF) / 255.0
+        ]
+        let linear = channels.map { value -> Double in
+            value <= 0.03928 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    }
+
+    static func ratio(_ first: UInt32, _ second: UInt32) -> Double {
+        let a = relativeLuminance(hex: first)
+        let b = relativeLuminance(hex: second)
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    static let wcagAA = 4.5
+}
+
+enum RSThemeTokens {
+    // Dark theme
+    static let darkCanvas: UInt32 = 0x0B0C0E
+    static let darkSurface: UInt32 = 0x141518
+    static let darkSurfaceElevated: UInt32 = 0x181A1E
+    static let darkSurfaceMuted: UInt32 = 0x1E2025
+    static let darkSidebarActiveBg: UInt32 = 0x1E2025
+    static let darkMuted: UInt32 = 0x878B95
+
+    // Light theme
+    static let lightCanvas: UInt32 = 0xF4F5F7
+    static let lightSurface: UInt32 = 0xFFFFFF
+    static let lightSurfaceElevated: UInt32 = 0xFFFFFF
+    static let lightSurfaceMuted: UInt32 = 0xEFEFF3
+    static let lightSidebarActiveBg: UInt32 = 0xEFEFF2
+    static let lightMuted: UInt32 = 0x686C77
+
+    static let darkMutedBackgrounds: [UInt32] = [
+        darkCanvas, darkSurface, darkSurfaceElevated, darkSurfaceMuted, darkSidebarActiveBg
+    ]
+    static let lightMutedBackgrounds: [UInt32] = [
+        lightCanvas, lightSurface, lightSurfaceElevated, lightSurfaceMuted, lightSidebarActiveBg
+    ]
+}
+
 // MARK: - Palette
 
 struct RSPalette {
@@ -63,17 +115,17 @@ struct RSPalette {
         if colorScheme == .dark {
             isDark = true
 
-            canvas = Color(hex: 0x0B0C0E)
-            surface = Color(hex: 0x141518)
-            surfaceElevated = Color(hex: 0x181A1E)
-            surfaceMuted = Color(hex: 0x1E2025)
+            canvas = Color(hex: RSThemeTokens.darkCanvas)
+            surface = Color(hex: RSThemeTokens.darkSurface)
+            surfaceElevated = Color(hex: RSThemeTokens.darkSurfaceElevated)
+            surfaceMuted = Color(hex: RSThemeTokens.darkSurfaceMuted)
             border = Color.white.opacity(0.075)
             borderStrong = Color.white.opacity(0.13)
             borderTop = Color.white.opacity(0.095)
             borderBottom = Color.white.opacity(0.03)
             borderSubtle = Color.white.opacity(0.055)
             ink = Color(hex: 0xF3F4F6)
-            muted = Color(hex: 0x7C808A)
+            muted = Color(hex: RSThemeTokens.darkMuted)
 
             primaryBg = Color(hex: 0xB5B0FF)
             primaryInk = Color(hex: 0x111114)
@@ -90,7 +142,7 @@ struct RSPalette {
             limeInk = Color(hex: 0xD0EA9B)
 
             sidebarBg = Color(hex: 0x0A0B0D)
-            sidebarActiveBg = Color(hex: 0x1E2025)
+            sidebarActiveBg = Color(hex: RSThemeTokens.darkSidebarActiveBg)
 
             danger = Color(hex: 0xFF6B57)
             dangerBg = Color(hex: 0x2D1916)
@@ -99,17 +151,17 @@ struct RSPalette {
         } else {
             isDark = false
 
-            canvas = Color(hex: 0xF4F5F7)
-            surface = Color(hex: 0xFFFFFF)
-            surfaceElevated = Color(hex: 0xFFFFFF)
-            surfaceMuted = Color(hex: 0xEFEFF3)
+            canvas = Color(hex: RSThemeTokens.lightCanvas)
+            surface = Color(hex: RSThemeTokens.lightSurface)
+            surfaceElevated = Color(hex: RSThemeTokens.lightSurfaceElevated)
+            surfaceMuted = Color(hex: RSThemeTokens.lightSurfaceMuted)
             border = Color.black.opacity(0.07)
             borderStrong = Color.black.opacity(0.14)
             borderTop = Color.black.opacity(0.055)
             borderBottom = Color.black.opacity(0.08)
             borderSubtle = Color.black.opacity(0.055)
             ink = Color(hex: 0x111114)
-            muted = Color(hex: 0x828690)
+            muted = Color(hex: RSThemeTokens.lightMuted)
 
             primaryBg = Color(hex: 0x111114)
             primaryInk = Color(hex: 0xFFFFFF)
@@ -126,7 +178,7 @@ struct RSPalette {
             limeInk = Color(hex: 0x2B3B10)
 
             sidebarBg = Color(hex: 0xFFFFFF)
-            sidebarActiveBg = Color(hex: 0xEFEFF2)
+            sidebarActiveBg = Color(hex: RSThemeTokens.lightSidebarActiveBg)
 
             danger = Color(hex: 0xC84B31)
             dangerBg = Color(hex: 0xFDEEEB)
