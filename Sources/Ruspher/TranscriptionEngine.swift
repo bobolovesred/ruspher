@@ -538,6 +538,200 @@ final class TranscriptionEngine {
         }
     }
 
+    /// Transcribes a raw little-endian Float32 16 kHz mono PCM file in bounded
+    /// windows so long recordings are never fully materialized in memory.
+    func transcribeLongAudioFile(
+        _ url: URL,
+        sampleCount: Int,
+        shouldCancel: (() -> Bool)? = nil,
+        onProgress: ((Double) -> Void)? = nil,
+        completion: @escaping (Result<String, Error>) -> Void
+    ) {
+        queue.async {
+            let result = Result {
+                try self.performTranscribeLongFile(
+                    url,
+                    sampleCount: sampleCount,
+                    shouldCancel: shouldCancel,
+                    onProgress: onProgress
+                )
+            }
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    private static func decodePCMFloats(_ data: Data) -> [Float] {
+        let byteCount = (data.count / MemoryLayout<Float>.stride) * MemoryLayout<Float>.stride
+        let count = byteCount / MemoryLayout<Float>.stride
+        guard count > 0 else { return [] }
+        var floats = [Float](repeating: 0, count: count)
+        floats.withUnsafeMutableBytes { raw in
+            guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+            data.copyBytes(to: base, count: byteCount)
+        }
+        return floats
+    }
+
+    private func performTranscribeLongFile(
+        _ url: URL,
+        sampleCount: Int,
+        shouldCancel: (() -> Bool)?,
+        onProgress: ((Double) -> Void)?
+    ) throws -> String {
+        if shouldCancel?() == true { throw CancellationError() }
+        guard sampleCount > 0 else { return "" }
+
+        if let models = self.tinyModels {
+            return try performTinyASRTranscribeFile(
+                models: models,
+                url: url,
+                sampleCount: sampleCount,
+                shouldCancel: shouldCancel,
+                onProgress: onProgress
+            )
+        }
+
+        guard self.session != nil else {
+            throw NSError(
+                domain: "Ruspher",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: L10n.tr("model.error.not_loaded")]
+            )
+        }
+
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+
+        let maxSeconds = Self.effectiveChunkSeconds(limits: self.limits)
+        let maxSamples = max(1, Int(maxSeconds * AudioResampler.targetSampleRate))
+        let windowSamples = maxSamples * 2
+        let windowBytes = windowSamples * MemoryLayout<Float>.stride
+
+        var carry: [Float] = []
+        var processed = 0
+        var parts: [String] = []
+        var reachedEOF = false
+
+        func reportProgress() {
+            guard let onProgress else { return }
+            let fraction = min(1.0, Double(processed) / Double(max(1, sampleCount)))
+            DispatchQueue.main.async { onProgress(fraction) }
+        }
+
+        func processWindow(_ samples: [Float], flush: Bool) throws {
+            let chunks = AudioFile.splitIntoChunks(samples, maxChunkSeconds: maxSeconds)
+            let slices = flush ? Array(chunks) : Array(chunks.dropLast())
+            for slice in slices {
+                if shouldCancel?() == true { throw CancellationError() }
+                let piece = try performTranscribe(Array(slice), shouldCancel: shouldCancel)
+                if !piece.isEmpty {
+                    parts.append(piece)
+                }
+                processed += slice.count
+                reportProgress()
+            }
+            if !flush, let last = chunks.last {
+                carry = Array(last)
+            } else {
+                carry = []
+            }
+        }
+
+        while !reachedEOF {
+            if shouldCancel?() == true { throw CancellationError() }
+            let data = try handle.read(upToCount: windowBytes) ?? Data()
+            let floats = Self.decodePCMFloats(data)
+            reachedEOF = floats.isEmpty || data.count < windowBytes || floats.count < windowSamples
+            if floats.isEmpty {
+                if !carry.isEmpty {
+                    try processWindow(carry, flush: true)
+                }
+                break
+            }
+            let combined = carry + floats
+            carry = []
+            if combined.count <= maxSamples {
+                carry = combined
+                if reachedEOF {
+                    try processWindow(carry, flush: true)
+                }
+                continue
+            }
+            try processWindow(combined, flush: false)
+            if reachedEOF, !carry.isEmpty {
+                try processWindow(carry, flush: true)
+            }
+        }
+
+        if shouldCancel?() == true { throw CancellationError() }
+        if let onProgress {
+            DispatchQueue.main.async { onProgress(1.0) }
+        }
+        return parts.joined(separator: " ")
+    }
+
+    private func performTinyASRTranscribeFile(
+        models: OpaquePointer,
+        url: URL,
+        sampleCount: Int,
+        shouldCancel: (() -> Bool)?,
+        onProgress: ((Double) -> Void)?
+    ) throws -> String {
+        // Detect language from up to the first 60 seconds.
+        let prefixLimit = min(sampleCount, 16_000 * 60)
+        var prefix: [Float] = []
+        do {
+            let probe = try FileHandle(forReadingFrom: url)
+            defer { try? probe.close() }
+            let data = try probe.read(upToCount: prefixLimit * MemoryLayout<Float>.stride) ?? Data()
+            prefix = Self.decodePCMFloats(data)
+        }
+        let language = detectTinyASRLanguage(prefix)
+        if shouldCancel?() == true { throw CancellationError() }
+
+        var err = [CChar](repeating: 0, count: 512)
+        guard let file = tinyasr_file_new(models, language, 0, &err, err.count) else {
+            throw tinyASRError("TinyASR: \(String(cString: err))")
+        }
+        defer { tinyasr_file_free(file) }
+
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+
+        var segments: [String] = []
+        func drain() {
+            while let piece = tinyasr_file_next(file) {
+                segments.append(contentsOf: parseTinyASRPiece(String(cString: piece)))
+            }
+        }
+
+        let chunkSamples = 16_000
+        let chunkBytes = chunkSamples * MemoryLayout<Float>.stride
+        var processed = 0
+        while processed < sampleCount {
+            if shouldCancel?() == true { throw CancellationError() }
+            let data = try handle.read(upToCount: chunkBytes) ?? Data()
+            let block = Self.decodePCMFloats(data)
+            if block.isEmpty { break }
+            block.withUnsafeBufferPointer { buffer in
+                tinyasr_file_push(file, buffer.baseAddress, buffer.count)
+            }
+            processed += block.count
+            drain()
+            if let onProgress {
+                let fraction = Double(processed) / Double(max(1, sampleCount))
+                DispatchQueue.main.async { onProgress(fraction) }
+            }
+        }
+        if shouldCancel?() == true { throw CancellationError() }
+        tinyasr_file_finish(file)
+        drain()
+        if let onProgress {
+            DispatchQueue.main.async { onProgress(1.0) }
+        }
+        return joinTinyASRSegments(segments)
+    }
+
     func transcribeSync(_ pcm: [Float]) throws -> String {
         var outcome: Result<String, Error>!
         let semaphore = DispatchSemaphore(value: 0)

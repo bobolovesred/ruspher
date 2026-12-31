@@ -45,7 +45,8 @@
 | 5. Вставка текста | [05-text-inserter.md](05-text-inserter.md) | `InsertionStrategyCache` с тестами, разбиение `TextInserter` | ✅ |
 | 6. Тесты | [06-testing.md](06-testing.md) | Покрытие новой логики и швов | ✅ |
 | 7. Бэклог найденных багов | [07-followups.md](07-followups.md) | Список гонок/утечек для отдельных исправлений | 📋 |
-| 8. Багухант (10 агентов) | [BUG_HUNT.md](BUG_HUNT.md) | Сводный отчёт: 4 high, ~36 medium, low-список | 📋 |
+| 8. Багухант (10 агентов) | [BUG_HUNT.md](BUG_HUNT.md) | Сводный отчёт: 4 high, ~36 medium, low-список | ✅ |
+| 9. Фиксы (10 агентов) | [FIXES.md](FIXES.md) | Все пункты BUG_HUNT + 07-followups исправлены, тесты 77 → 216 | ✅ |
 
 Статусы: ⬜ не начато · 🟡 в работе · ✅ готово.
 

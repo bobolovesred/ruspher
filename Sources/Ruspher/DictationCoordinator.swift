@@ -572,22 +572,24 @@ final class DictationCoordinator {
         let useAutoSpace = preserveFormatting ? false : (autoSpaceOverride ?? state.settings.autoSpace)
         let useSmartCase = preserveFormatting ? false : (smartCaseOverride ?? state.settings.smartCase)
         context.isInsertionInFlight = true
-        TextInserter.insertAsync(
+        TextInserter.insertAsyncWithResult(
             final,
             autoSpace: useAutoSpace,
             smartCase: useSmartCase,
             protectedTerms: state.protectedCapitalizedTerms
-        ) { [weak self] inserted in
+        ) { [weak self] result in
             guard let self,
                   self.activeOperationID == operationID,
                   self.operationContext === context else { return }
             context.isInsertionInFlight = false
-            Log.write("inserted=\(inserted) axTrusted=\(TextInserter.isAccessibilityTrusted())")
+            Log.write("inserted=\(result.inserted) axTrusted=\(TextInserter.isAccessibilityTrusted())")
             self.finishOperation(context)
             self.phase = .idle
             self.onMenuRefresh()
-            if !inserted {
-                TextInserter.copyToClipboard(final)
+            if !result.inserted {
+                if !result.copiedToClipboard {
+                    TextInserter.copyToClipboard(result.preparedText)
+                }
                 self.overlay.message(L10n.tr("overlay.clipboard_fallback"), autoHide: 2.5)
                 return
             }

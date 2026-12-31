@@ -113,20 +113,22 @@ extension DictationCoordinator {
     func insertTextOrCopy(_ text: String) {
         let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let formatting = state.effectiveFormatting(for: bundleID)
-        TextInserter.insertAsync(
+        TextInserter.insertAsyncWithResult(
             text,
             autoSpace: formatting.autoSpace,
             smartCase: formatting.smartCase,
             protectedTerms: state.protectedCapitalizedTerms
-        ) { [weak self] inserted in
+        ) { [weak self] result in
             guard let self else { return }
-            Log.write("manual insert=\(inserted) axTrusted=\(TextInserter.isAccessibilityTrusted())")
-            if inserted {
+            Log.write("manual insert=\(result.inserted) axTrusted=\(TextInserter.isAccessibilityTrusted())")
+            if result.inserted {
                 if self.phase == .idle {
                     self.overlay.message(L10n.tr("overlay.inserted"), autoHide: 1.0)
                 }
             } else {
-                TextInserter.copyToClipboard(text)
+                if !result.copiedToClipboard {
+                    TextInserter.copyToClipboard(result.preparedText)
+                }
                 if self.phase == .idle {
                     self.overlay.message(L10n.tr("overlay.clipboard_fallback"), autoHide: 2.2)
                 }
@@ -312,74 +314,28 @@ extension DictationCoordinator {
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
+            let pcmURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ruspher-pcm-\(UUID().uuidString).tmp")
+            var totalSamples = 0
+            var writer: FileHandle?
             do {
-                let samples = try AudioFile.load(url: fileURL, shouldCancel: { cancelFlag.isCancelled })
-                let audioDuration = Double(samples.count) / AudioResampler.targetSampleRate
-                guard !cancelFlag.isCancelled else { return }
-                guard !samples.isEmpty else {
-                    DispatchQueue.main.async {
-                        guard self.activeOperationID == operationID, self.operationContext === context else { return }
-                        if self.activeFileCancelFlag === cancelFlag { self.activeFileCancelFlag = nil }
-                        context.fileCancelFlag = nil
-                        self.finishOperation(context)
-                        self.phase = .idle
-                        self.onMenuRefresh()
-                        self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.8)
-                    }
-                    return
+                FileManager.default.createFile(atPath: pcmURL.path, contents: nil)
+                guard let handle = try? FileHandle(forWritingTo: pcmURL) else {
+                    throw NSError(domain: "Ruspher", code: 2, userInfo: [NSLocalizedDescriptionKey: "temp pcm"])
                 }
-                DispatchQueue.main.async { [weak self] in
-                    guard let self,
-                          self.activeOperationID == operationID,
-                          self.operationContext === context,
-                          !cancelFlag.isCancelled else { return }
-                    self.engine.transcribeLongAudio(
-                        samples,
-                        shouldCancel: { cancelFlag.isCancelled },
-                        onProgress: { fraction in
-                            Log.write("file transcription progress=\(Int((fraction * 100).rounded()))%")
-                        }
-                    ) { [weak self] result in
-                        guard let self,
-                              self.activeOperationID == operationID,
-                              self.operationContext === context else { return }
-                        if self.activeFileCancelFlag === cancelFlag { self.activeFileCancelFlag = nil }
-                        context.fileCancelFlag = nil
-                        self.finishOperation(context)
-                        self.phase = .idle
-                        switch result {
-                        case .success(let text):
-                            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !trimmed.isEmpty else {
-                                self.onMenuRefresh()
-                                self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.6)
-                                return
-                            }
-                            let prepared = self.state.applyReplacements(to: trimmed)
-                            self.lastTranscript = prepared
-                            self.lastOriginalTranscript = prepared
-                            self.history.add(
-                                text: prepared,
-                                appName: fileURL.lastPathComponent,
-                                duration: audioDuration
-                            )
-                            TextInserter.copyToClipboard(prepared)
-                            self.onMenuRefresh()
-                            self.overlay.message(L10n.tr("overlay.file_transcribed_copied"), autoHide: 2.4)
-                            Log.write("file transcribed name=\(fileURL.lastPathComponent) duration=\(String(format: "%.1f", audioDuration))s chars=\(prepared.count)")
-                        case .failure(let error):
-                            if error is CancellationError {
-                                self.onMenuRefresh()
-                                self.overlay.hide()
-                                return
-                            }
-                            Log.write("file transcription failed: \(error.localizedDescription)")
-                            self.onMenuRefresh()
-                            self.overlay.message(L10n.tr("overlay.file_transcribe_error"), autoHide: 2.5)
-                        }
-                    }
+                writer = handle
+                totalSamples = try AudioFile.loadStreaming(
+                    url: fileURL,
+                    shouldCancel: { cancelFlag.isCancelled }
+                ) { chunk in
+                    let data = chunk.withUnsafeBufferPointer { Data(buffer: $0) }
+                    try handle.write(contentsOf: data)
                 }
+                try handle.close()
+                writer = nil
             } catch {
+                try? writer?.close()
+                try? FileManager.default.removeItem(at: pcmURL)
                 if error is CancellationError {
                     return
                 }
@@ -394,6 +350,83 @@ extension DictationCoordinator {
                     let message = (error as? AudioFile.AudioFileError)?.errorDescription
                         ?? L10n.tr("overlay.file_transcribe_error")
                     self.overlay.message(message, autoHide: 2.5)
+                }
+                return
+            }
+
+            guard !cancelFlag.isCancelled else {
+                try? FileManager.default.removeItem(at: pcmURL)
+                return
+            }
+            let audioDuration = Double(totalSamples) / AudioResampler.targetSampleRate
+            guard totalSamples > 0 else {
+                try? FileManager.default.removeItem(at: pcmURL)
+                DispatchQueue.main.async {
+                    guard self.activeOperationID == operationID, self.operationContext === context else { return }
+                    if self.activeFileCancelFlag === cancelFlag { self.activeFileCancelFlag = nil }
+                    context.fileCancelFlag = nil
+                    self.finishOperation(context)
+                    self.phase = .idle
+                    self.onMenuRefresh()
+                    self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.8)
+                }
+                return
+            }
+
+            DispatchQueue.main.async { [weak self] in
+                guard let self,
+                      self.activeOperationID == operationID,
+                      self.operationContext === context,
+                      !cancelFlag.isCancelled else {
+                    try? FileManager.default.removeItem(at: pcmURL)
+                    return
+                }
+                self.engine.transcribeLongAudioFile(
+                    pcmURL,
+                    sampleCount: totalSamples,
+                    shouldCancel: { cancelFlag.isCancelled },
+                    onProgress: { fraction in
+                        Log.write("file transcription progress=\(Int((fraction * 100).rounded()))%")
+                    }
+                ) { [weak self] result in
+                    try? FileManager.default.removeItem(at: pcmURL)
+                    guard let self,
+                          self.activeOperationID == operationID,
+                          self.operationContext === context else { return }
+                    if self.activeFileCancelFlag === cancelFlag { self.activeFileCancelFlag = nil }
+                    context.fileCancelFlag = nil
+                    self.finishOperation(context)
+                    self.phase = .idle
+                    switch result {
+                    case .success(let text):
+                        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else {
+                            self.onMenuRefresh()
+                            self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.6)
+                            return
+                        }
+                        let prepared = self.state.applyReplacements(to: trimmed)
+                        self.lastTranscript = prepared
+                        self.lastOriginalTranscript = prepared
+                        self.history.add(
+                            text: prepared,
+                            appName: fileURL.lastPathComponent,
+                            duration: audioDuration
+                        )
+                        TextInserter.copyToClipboard(prepared)
+                        self.onMenuRefresh()
+                        self.overlay.message(L10n.tr("overlay.file_transcribed_copied"), autoHide: 2.4)
+                        Log.write("file transcribed name=\(fileURL.lastPathComponent) duration=\(String(format: "%.1f", audioDuration))s chars=\(prepared.count)")
+                    case .failure(let error):
+                        if error is CancellationError {
+                            self.onMenuRefresh()
+                            self.overlay.hide()
+                            return
+                        }
+                        Log.write("file transcription failed: \(error.localizedDescription)")
+                        self.onMenuRefresh()
+                        self.overlay.message(L10n.tr("overlay.file_transcribe_error"), autoHide: 2.5)
+                    }
                 }
             }
         }

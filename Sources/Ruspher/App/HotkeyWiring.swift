@@ -78,6 +78,9 @@ final class HotkeyWiring {
             Log.write("hotkey cancel")
             return true
         }
+        hotkey.didStartRecording = { [weak self] in
+            self?.dictation.phase == .recording
+        }
         hotkey.start()
 
         globalHotkey.onTrigger = { [weak self] in
