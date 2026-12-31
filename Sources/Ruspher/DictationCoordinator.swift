@@ -42,6 +42,8 @@ final class DictationCoordinator {
     var targetAppName = "—"
 
     var activeOperationID = UUID()
+    var operationContext: OperationContext?
+    var pendingIdleOperationID: UUID?
     var activeFileCancelFlag: CancellationFlag?
 
     var hasLastText: Bool {
@@ -90,8 +92,12 @@ final class DictationCoordinator {
     // MARK: - Setup
 
     func setupRecorder() {
-        recorder.onLevel = { [weak self] level in
-            guard let self, self.phase == .recording else { return }
+        // Callbacks carry the recorder session token: events from a cancelled
+        // or replaced recording are ignored so they cannot corrupt a newer one.
+        recorder.onLevel = { [weak self] token, level in
+            guard let self,
+                  self.phase == .recording,
+                  self.session?.recordingToken == token else { return }
             self.overlay.model.pushLevel(level)
             if level > 0.04 {
                 self.session?.heardVoice = true
@@ -100,8 +106,12 @@ final class DictationCoordinator {
                 }
             }
         }
-        recorder.onError = { [weak self] message in
-            guard let self else { return }
+        recorder.onError = { [weak self] token, message in
+            guard let self,
+                  self.phase == .recording,
+                  self.session?.recordingToken == token else { return }
+            Log.write("recorder error: \(message)")
+            self.invalidateOperation()
             self.resetActiveRecordingUI()
             self.ducker.restore()
             self.hotkey.resetLock()
@@ -117,6 +127,34 @@ final class DictationCoordinator {
 
     func clearLastAudioCapture() {
         audioRetention.clear()
+    }
+
+    // MARK: - Operation Token Helpers
+
+    @discardableResult
+    func beginOperation(kind: OperationContext.Kind, ownsRecovery: Bool = false) -> OperationContext {
+        pendingIdleOperationID = nil
+        let context = OperationContext(kind: kind, ownsRecovery: ownsRecovery)
+        activeOperationID = context.id
+        operationContext = context
+        return context
+    }
+
+    func invalidateOperation() {
+        activeOperationID = UUID()
+        operationContext = nil
+        pendingIdleOperationID = nil
+    }
+
+    func finishOperation(_ context: OperationContext) {
+        guard operationContext === context else { return }
+        activeOperationID = UUID()
+        operationContext = nil
+        pendingIdleOperationID = nil
+    }
+
+    func isCurrentOperation(_ id: UUID) -> Bool {
+        activeOperationID == id && operationContext?.id == id
     }
 
     // MARK: - Hotkey Actions
@@ -213,7 +251,8 @@ final class DictationCoordinator {
         if isQuickHistoryVisible() {
             hideQuickHistory()
         }
-        activeOperationID = UUID()
+        let context = beginOperation(kind: .dictation)
+        let operationID = context.id
         phase = .recording
         let frontApp = NSWorkspace.shared.frontmostApplication
         let appName = frontApp?.localizedName ?? "—"
@@ -246,47 +285,67 @@ final class DictationCoordinator {
         overlay.model.handsFree = false
         overlay.model.recordingStartedAt = startedAt
         overlay.show(.recording, anchor: CaretLocator.caretRect())
+        onMenuRefresh()
 
         let shouldDuck = state.settings.duckAudio
-        let startToken = startedAt
-        recorder.start(preferredDeviceUID: state.settings.inputDeviceUID) { [weak self] started in
-            guard let self else { return }
-            if started, self.phase == .recording, self.session?.startedAt == startToken {
+        let recordingToken = recorder.start(preferredDeviceUID: state.settings.inputDeviceUID) { [weak self] token, started in
+            guard let self,
+                  self.phase == .recording,
+                  self.activeOperationID == operationID,
+                  self.session?.recordingToken == token else { return }
+            if started {
                 if shouldDuck { self.ducker.duck() }
-                self.scheduleRecordingLimit()
-                self.scheduleSilenceHint()
-            } else if !started {
+                self.scheduleRecordingLimit(operationID: operationID)
+                self.scheduleSilenceHint(operationID: operationID)
+            } else {
+                Log.write("recording failed to start")
+                self.invalidateOperation()
                 self.hotkey.resetLock()
-                if self.phase == .recording, self.session?.startedAt == startToken {
-                    self.resetActiveRecordingUI()
-                    self.ducker.restore()
-                    self.phase = .idle
-                    if self.overlay.model.state == .recording {
-                        self.overlay.hide()
-                    }
+                self.resetActiveRecordingUI()
+                self.ducker.restore()
+                self.phase = .idle
+                if self.overlay.model.state == .recording {
+                    self.overlay.hide()
                 }
+                self.onMenuRefresh()
             }
         }
+        self.session?.recordingToken = recordingToken
     }
 
     func endDictation() {
         guard phase == .recording, let session else { return }
-        let operationID = UUID()
-        activeOperationID = operationID
-        phase = .transcribing
         recordingLimitWork?.cancel()
         recordingLimitWork = nil
         silenceHintWork?.cancel()
         silenceHintWork = nil
+
         let shouldTranslate = session.translateMode
         let shouldCommand = session.commandMode
         let selectedText = session.selectedText
         let translationSettings = state.translatorSettings
         let targetAppName = session.appName
         let formatting = state.effectiveFormatting(for: session.bundleID)
+        let duration = Date().timeIntervalSince(session.startedAt)
+        let hitLimit = session.hitRecordingLimit
+
         self.session?.translateMode = false
         self.session?.commandMode = false
         self.session?.selectedText = nil
+
+        let kind: OperationContext.Kind
+        if shouldCommand {
+            kind = .command
+        } else if shouldTranslate {
+            kind = .translation
+        } else {
+            kind = .dictation
+        }
+        let context = beginOperation(kind: kind, ownsRecovery: true)
+        context.hitRecordingLimit = hitLimit
+        let operationID = context.id
+        phase = .transcribing
+        onMenuRefresh()
 
         overlay.model.micSilentWarning = false
         overlay.model.handsFree = false
@@ -297,32 +356,39 @@ final class DictationCoordinator {
         hotkey.resetLock()
         ducker.restore()
 
-        let duration = Date().timeIntervalSince(session.startedAt)
         recorder.stop { [weak self] capture in
-            guard let self, self.activeOperationID == operationID else { return }
+            guard let self,
+                  self.activeOperationID == operationID,
+                  self.operationContext === context else { return }
             Log.write("stop recording samples16k=\(capture.samples16k.count) rate=\(Int(capture.sourceSampleRate)) duration=\(String(format: "%.1f", duration))")
 
             if let error = capture.error {
                 Log.write("audio resample failed: \(error.localizedDescription)")
+                self.finishOperation(context)
                 self.phase = .idle
                 self.overlay.model.translationBadge = nil
+                self.onMenuRefresh()
                 self.overlay.message(L10n.tr("overlay.mic_error"), autoHide: 2.2)
                 return
             }
 
             // Ignore brief taps (< 250 ms), including the first tap of a double-tap.
             guard capture.durationSeconds > 0.25 else {
+                self.finishOperation(context)
                 self.phase = .idle
                 self.overlay.model.translationBadge = nil
                 self.overlay.hide()
+                self.onMenuRefresh()
                 return
             }
 
             let samples = capture.samples16k
             guard samples.count > 1_600 else {
+                self.finishOperation(context)
                 self.phase = .idle
                 self.overlay.model.translationBadge = nil
                 self.overlay.hide()
+                self.onMenuRefresh()
                 return
             }
 
@@ -339,15 +405,24 @@ final class DictationCoordinator {
             if self.state.settings.playSound { NSSound(named: "Tink")?.play() }
             self.overlay.show(.transcribing)
 
-            self.engine.transcribe(samples) { [weak self] result in
-                guard let self, self.activeOperationID == operationID else { return }
+            let cancelFlag = CancellationFlag()
+            context.asrCancelFlag = cancelFlag
+            self.engine.transcribe(samples, shouldCancel: { cancelFlag.isCancelled }) { [weak self] result in
+                guard let self,
+                      self.activeOperationID == operationID,
+                      self.operationContext === context else { return }
+                if context.asrCancelFlag === cancelFlag {
+                    context.asrCancelFlag = nil
+                }
                 switch result {
                 case .success(let text):
                     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !trimmed.isEmpty else {
-                        self.recovery.clear()
+                        if context.ownsRecovery { self.recovery.clear() }
+                        self.finishOperation(context)
                         self.phase = .idle
                         self.overlay.model.translationBadge = nil
+                        self.onMenuRefresh()
                         self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.4)
                         return
                     }
@@ -396,9 +471,19 @@ final class DictationCoordinator {
                         )
                     }
                 case .failure(let error):
-                    print("Ruspher: transcription failed: \(error)")
+                    if error is CancellationError {
+                        self.finishOperation(context)
+                        self.phase = .idle
+                        self.overlay.model.translationBadge = nil
+                        self.onMenuRefresh()
+                        self.overlay.hide()
+                        return
+                    }
+                    Log.write("transcription failed: \(error.localizedDescription)")
+                    self.finishOperation(context)
                     self.phase = .idle
                     self.overlay.model.translationBadge = nil
+                    self.onMenuRefresh()
                     self.overlay.message(L10n.tr("overlay.error"), autoHide: 2.2)
                 }
             }
@@ -408,7 +493,7 @@ final class DictationCoordinator {
     @discardableResult
     func cancelDictation(allowDuringTranscription: Bool = false) -> Bool {
         if phase == .recording {
-            activeOperationID = UUID()
+            invalidateOperation()
             resetActiveRecordingUI()
             hotkey.resetLock()
             ducker.restore()
@@ -419,28 +504,38 @@ final class DictationCoordinator {
             return true
         }
 
-        if allowDuringTranscription, phase == .transcribing {
-            // Only cancel cancellable in-flight work (translation or file transcription),
-            // keeping the overlay/state consistent without touching the clipboard or target field.
-            guard transformRunner.hasActiveTask || activeFileCancelFlag != nil else {
-                return false
-            }
-            activeOperationID = UUID()
+        // Cancel an idle-phase async prep (model load for retranscribe or async
+        // recovery load) before it starts a transcription.
+        if let pendingID = pendingIdleOperationID, activeOperationID == pendingID {
+            invalidateOperation()
             transformRunner.cancel()
-            activeFileCancelFlag?.cancel()
-            activeFileCancelFlag = nil
-            recovery.clear()
-            session?.hitRecordingLimit = false
-            overlay.model.translationBadge = nil
-            overlay.model.badgeStyle = .translation
-            overlay.hide()
-            phase = .idle
             onMenuRefresh()
-            Log.write("cancelled in-flight operation")
+            Log.write("cancelled pending operation")
             return true
         }
 
-        return false
+        guard allowDuringTranscription else { return false }
+        guard phase == .transcribing else { return false }
+        let context = operationContext
+        guard context != nil || transformRunner.hasActiveTask || activeFileCancelFlag != nil else {
+            return false
+        }
+        invalidateOperation()
+        transformRunner.cancel()
+        context?.asrCancelFlag?.cancel()
+        context?.fileCancelFlag?.cancel()
+        activeFileCancelFlag?.cancel()
+        activeFileCancelFlag = nil
+        if context?.ownsRecovery == true {
+            recovery.clear()
+        }
+        resetActiveRecordingUI()
+        overlay.model.badgeStyle = .translation
+        overlay.hide()
+        phase = .idle
+        onMenuRefresh()
+        Log.write("cancelled in-flight operation kind=\(String(describing: context?.kind))")
+        return true
     }
 
     // MARK: - Helpers
@@ -455,9 +550,14 @@ final class DictationCoordinator {
         autoSpaceOverride: Bool? = nil,
         smartCaseOverride: Bool? = nil
     ) {
+        let operationID = activeOperationID
+        guard let context = operationContext, isCurrentOperation(operationID) else { return }
+
         lastTranscript = final
         lastOriginalTranscript = originalText ?? final
-        recovery.clear()
+        if context.ownsRecovery {
+            recovery.clear()
+        }
         history.add(
             text: final,
             appName: targetAppName,
@@ -471,27 +571,30 @@ final class DictationCoordinator {
 
         let useAutoSpace = preserveFormatting ? false : (autoSpaceOverride ?? state.settings.autoSpace)
         let useSmartCase = preserveFormatting ? false : (smartCaseOverride ?? state.settings.smartCase)
+        context.isInsertionInFlight = true
         TextInserter.insertAsync(
             final,
             autoSpace: useAutoSpace,
             smartCase: useSmartCase,
             protectedTerms: state.protectedCapitalizedTerms
         ) { [weak self] inserted in
-            guard let self else { return }
+            guard let self,
+                  self.activeOperationID == operationID,
+                  self.operationContext === context else { return }
+            context.isInsertionInFlight = false
             Log.write("inserted=\(inserted) axTrusted=\(TextInserter.isAccessibilityTrusted())")
+            self.finishOperation(context)
+            self.phase = .idle
+            self.onMenuRefresh()
             if !inserted {
                 TextInserter.copyToClipboard(final)
                 self.overlay.message(L10n.tr("overlay.clipboard_fallback"), autoHide: 2.5)
-                self.phase = .idle
-                self.onMenuRefresh()
                 return
             }
 
-            self.phase = .idle
-            self.onMenuRefresh()
             if let warningMessage {
                 self.overlay.message(warningMessage, autoHide: 3.0)
-            } else if self.session?.hitRecordingLimit == true {
+            } else if context.hitRecordingLimit {
                 let minutes = Int(AudioRecorder.maxRecordingSeconds / 60)
                 self.overlay.message(L10n.tr("overlay.limit_reached", minutes), autoHide: 2.5)
             } else {
@@ -500,10 +603,13 @@ final class DictationCoordinator {
         }
     }
 
-    private func scheduleSilenceHint() {
+    private func scheduleSilenceHint(operationID: UUID) {
         silenceHintWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.phase == .recording, self.session?.heardVoice == false else { return }
+            guard let self,
+                  self.phase == .recording,
+                  self.activeOperationID == operationID,
+                  self.session?.heardVoice == false else { return }
             Log.write("mic silence hint shown")
             self.overlay.model.micSilentWarning = true
         }
@@ -511,12 +617,15 @@ final class DictationCoordinator {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: work)
     }
 
-    private func scheduleRecordingLimit() {
+    private func scheduleRecordingLimit(operationID: UUID) {
         recordingLimitWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.phase == .recording else { return }
+            guard let self,
+                  self.phase == .recording,
+                  self.activeOperationID == operationID else { return }
             Log.write("recording limit reached (\(Int(AudioRecorder.maxRecordingSeconds)) s)")
             self.session?.hitRecordingLimit = true
+            self.operationContext?.hitRecordingLimit = true
             self.endDictation()
         }
         recordingLimitWork = work
@@ -541,6 +650,7 @@ final class DictationCoordinator {
         session?.selectedText = nil
         session?.heardVoice = false
         session?.hitRecordingLimit = false
+        session?.recordingToken = nil
     }
 
     private func haptic(_ pattern: NSHapticFeedbackManager.FeedbackPattern) {

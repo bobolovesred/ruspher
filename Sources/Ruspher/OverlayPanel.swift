@@ -17,6 +17,7 @@ final class OverlayModel: ObservableObject {
     @Published var state: OverlayState = .hidden
     @Published var currentLevel: Float = 0
     @Published var message: String = ""
+    @Published var messageID: UInt64 = 0
     @Published var accentHex: UInt32 = 0x9675FF
     @Published var micSilentWarning: Bool = false
     @Published var handsFree: Bool = false
@@ -53,6 +54,8 @@ final class OverlayController {
     private var panel: NSPanel?
     private var lastAnchor: CGRect?
     private var stateToken = UUID()
+    private var messageHideWork: DispatchWorkItem?
+    private var nextMessageID: UInt64 = 0
 
     var onStateChange: ((OverlayState) -> Void)?
 
@@ -81,6 +84,9 @@ final class OverlayController {
     }
 
     func show(_ state: OverlayState, message: String = "", anchor: CGRect? = nil) {
+        cancelMessageHide()
+        nextMessageID &+= 1
+        model.messageID = nextMessageID
         model.message = message
         if state == .recording {
             model.resetLevels()
@@ -117,13 +123,24 @@ final class OverlayController {
 
     func message(_ text: String, autoHide: TimeInterval = 1.6) {
         show(.message, message: text)
-        DispatchQueue.main.asyncAfter(deadline: .now() + autoHide) { [weak self] in
-            guard let self, self.model.state == .message, self.model.message == text else { return }
+        let token = model.messageID
+        let work = DispatchWorkItem { [weak self] in
+            guard let self,
+                  self.model.state == .message,
+                  self.model.messageID == token else { return }
             self.hide()
         }
+        messageHideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + autoHide, execute: work)
+    }
+
+    private func cancelMessageHide() {
+        messageHideWork?.cancel()
+        messageHideWork = nil
     }
 
     func hide() {
+        cancelMessageHide()
         onStateChange?(.hidden)
         let token = UUID()
         stateToken = token

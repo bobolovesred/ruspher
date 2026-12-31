@@ -11,48 +11,80 @@ extension DictationCoordinator {
             onOpenSettings(.models)
             return
         }
-        guard let clip = recovery.loadPending() else {
-            recovery.clear()
-            onMenuRefresh()
-            return
-        }
+        let context = beginOperation(kind: .recovery, ownsRecovery: true)
+        context.isPendingModelLoad = true
+        pendingIdleOperationID = context.id
+        let operationID = context.id
 
-        let operationID = UUID()
-        activeOperationID = operationID
-        phase = .transcribing
-        targetAppName = clip.metadata.appName
-        onMenuRefresh()
-        overlay.model.accentHex = state.activeModel.accentHex
-        overlay.model.badgeStyle = .translation
-        overlay.model.translationBadge = nil
-        overlay.show(.transcribing, anchor: CaretLocator.caretRect())
+        // Read the clip off the main thread; invalidate if anything else starts
+        // or the user cancels while loading.
+        recovery.loadPending { [weak self] clip in
+            guard let self,
+                  self.phase == .idle,
+                  self.activeOperationID == operationID,
+                  self.operationContext === context,
+                  self.pendingIdleOperationID == operationID else { return }
+            self.pendingIdleOperationID = nil
+            context.isPendingModelLoad = false
+            guard let clip else {
+                self.recovery.clear()
+                self.finishOperation(context)
+                self.onMenuRefresh()
+                return
+            }
 
-        engine.transcribe(clip.samples16k) { [weak self] result in
-            guard let self, self.activeOperationID == operationID else { return }
-            switch result {
-            case .success(let text):
-                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else {
-                    self.recovery.clear()
+            self.phase = .transcribing
+            self.targetAppName = clip.metadata.appName
+            self.onMenuRefresh()
+            self.overlay.model.accentHex = self.state.activeModel.accentHex
+            self.overlay.model.badgeStyle = .translation
+            self.overlay.model.translationBadge = nil
+            self.overlay.show(.transcribing, anchor: CaretLocator.caretRect())
+
+            let cancelFlag = CancellationFlag()
+            context.asrCancelFlag = cancelFlag
+            self.engine.transcribe(clip.samples16k, shouldCancel: { cancelFlag.isCancelled }) { [weak self] result in
+                guard let self,
+                      self.activeOperationID == operationID,
+                      self.operationContext === context else { return }
+                if context.asrCancelFlag === cancelFlag {
+                    context.asrCancelFlag = nil
+                }
+                switch result {
+                case .success(let text):
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else {
+                        if context.ownsRecovery { self.recovery.clear() }
+                        self.finishOperation(context)
+                        self.phase = .idle
+                        self.onMenuRefresh()
+                        self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.4)
+                        return
+                    }
+                    let prepared = self.state.applyReplacements(to: trimmed)
+                    Log.write("recovered recording duration=\(String(format: "%.1f", clip.metadata.duration))s chars=\(prepared.count)")
+                    self.finishInsertion(
+                        text: prepared,
+                        duration: clip.metadata.duration,
+                        originalText: nil,
+                        translationPair: nil,
+                        warningMessage: nil
+                    )
+                case .failure(let error):
+                    if error is CancellationError {
+                        self.finishOperation(context)
+                        self.phase = .idle
+                        self.overlay.model.translationBadge = nil
+                        self.onMenuRefresh()
+                        self.overlay.hide()
+                        return
+                    }
+                    Log.write("recovery transcription failed: \(error.localizedDescription)")
+                    self.finishOperation(context)
                     self.phase = .idle
                     self.onMenuRefresh()
-                    self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.4)
-                    return
+                    self.overlay.message(L10n.tr("overlay.error"), autoHide: 2.2)
                 }
-                let prepared = self.state.applyReplacements(to: trimmed)
-                Log.write("recovered recording duration=\(String(format: "%.1f", clip.metadata.duration))s chars=\(prepared.count)")
-                self.finishInsertion(
-                    text: prepared,
-                    duration: clip.metadata.duration,
-                    originalText: nil,
-                    translationPair: nil,
-                    warningMessage: nil
-                )
-            case .failure(let error):
-                Log.write("recovery transcription failed: \(error.localizedDescription)")
-                self.phase = .idle
-                self.onMenuRefresh()
-                self.overlay.message(L10n.tr("overlay.error"), autoHide: 2.2)
             }
         }
     }
@@ -73,23 +105,31 @@ extension DictationCoordinator {
         let text = !lastTranscript.isEmpty ? lastTranscript : (history.entries.first?.text ?? "")
         guard !text.isEmpty else { return }
         TextInserter.copyToClipboard(text)
-        overlay.message(L10n.tr("overlay.copied"), autoHide: 1.2)
+        if phase == .idle {
+            overlay.message(L10n.tr("overlay.copied"), autoHide: 1.2)
+        }
     }
 
     func insertTextOrCopy(_ text: String) {
+        let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let formatting = state.effectiveFormatting(for: bundleID)
         TextInserter.insertAsync(
             text,
-            autoSpace: state.settings.autoSpace,
-            smartCase: state.settings.smartCase,
+            autoSpace: formatting.autoSpace,
+            smartCase: formatting.smartCase,
             protectedTerms: state.protectedCapitalizedTerms
         ) { [weak self] inserted in
             guard let self else { return }
             Log.write("manual insert=\(inserted) axTrusted=\(TextInserter.isAccessibilityTrusted())")
             if inserted {
-                self.overlay.message(L10n.tr("overlay.inserted"), autoHide: 1.0)
+                if self.phase == .idle {
+                    self.overlay.message(L10n.tr("overlay.inserted"), autoHide: 1.0)
+                }
             } else {
                 TextInserter.copyToClipboard(text)
-                self.overlay.message(L10n.tr("overlay.clipboard_fallback"), autoHide: 2.2)
+                if self.phase == .idle {
+                    self.overlay.message(L10n.tr("overlay.clipboard_fallback"), autoHide: 2.2)
+                }
             }
         }
     }
@@ -121,8 +161,8 @@ extension DictationCoordinator {
         let duration = lastAudioCapture?.duration ?? history.entries.first?.duration ?? 0
         targetAppName = NSWorkspace.shared.frontmostApplication?.localizedName ?? targetAppName
 
-        let operationID = UUID()
-        activeOperationID = operationID
+        let context = beginOperation(kind: .translateLast, ownsRecovery: false)
+        let operationID = context.id
         phase = .transcribing
         onMenuRefresh()
         overlay.model.accentHex = TranslatorService.accentHex
@@ -145,22 +185,39 @@ extension DictationCoordinator {
               let preset = state.models.first(where: { $0.id == modelID }),
               ModelManager.shared.isPresent(preset) else { return }
 
+        let context = beginOperation(kind: .retranscribe, ownsRecovery: false)
+        context.isPendingModelLoad = true
+        pendingIdleOperationID = context.id
+        let operationID = context.id
+
         let runTranscription = { [weak self] in
-            guard let self else { return }
-            let operationID = UUID()
-            self.activeOperationID = operationID
+            guard let self,
+                  self.phase == .idle,
+                  self.activeOperationID == operationID,
+                  self.operationContext === context else { return }
+            self.pendingIdleOperationID = nil
+            context.isPendingModelLoad = false
             self.phase = .transcribing
             self.onMenuRefresh()
             self.overlay.model.accentHex = preset.accentHex
+            self.overlay.model.badgeStyle = .translation
             self.overlay.model.translationBadge = nil
             self.overlay.show(.transcribing, anchor: CaretLocator.caretRect())
 
-            self.engine.transcribe(capture.samples16k) { [weak self] result in
-                guard let self, self.activeOperationID == operationID else { return }
+            let cancelFlag = CancellationFlag()
+            context.asrCancelFlag = cancelFlag
+            self.engine.transcribe(capture.samples16k, shouldCancel: { cancelFlag.isCancelled }) { [weak self] result in
+                guard let self,
+                      self.activeOperationID == operationID,
+                      self.operationContext === context else { return }
+                if context.asrCancelFlag === cancelFlag {
+                    context.asrCancelFlag = nil
+                }
                 switch result {
                 case .success(let text):
                     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !trimmed.isEmpty else {
+                        self.finishOperation(context)
                         self.phase = .idle
                         self.onMenuRefresh()
                         self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.4)
@@ -177,7 +234,16 @@ extension DictationCoordinator {
                         warningMessage: nil
                     )
                 case .failure(let error):
+                    if error is CancellationError {
+                        self.finishOperation(context)
+                        self.phase = .idle
+                        self.overlay.model.translationBadge = nil
+                        self.onMenuRefresh()
+                        self.overlay.hide()
+                        return
+                    }
                     Log.write("retranscribe failed model=\(preset.name) error=\(error.localizedDescription)")
+                    self.finishOperation(context)
                     self.phase = .idle
                     self.onMenuRefresh()
                     self.overlay.message(L10n.tr("overlay.error"), autoHide: 2.2)
@@ -189,8 +255,16 @@ extension DictationCoordinator {
             runTranscription()
         } else {
             models.selectAndLoadModel(preset, notify: false) { [weak self] ok in
+                guard let self,
+                      self.phase == .idle,
+                      self.activeOperationID == operationID,
+                      self.operationContext === context,
+                      self.pendingIdleOperationID == operationID else { return }
                 guard ok else {
-                    self?.onMenuRefresh()
+                    self.pendingIdleOperationID = nil
+                    context.isPendingModelLoad = false
+                    self.finishOperation(context)
+                    self.onMenuRefresh()
                     return
                 }
                 runTranscription()
@@ -217,14 +291,22 @@ extension DictationCoordinator {
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let fileURL = panel.url else { return }
 
-        let operationID = UUID()
+        // A hotkey may have started a recording while the modal panel was open.
+        guard phase == .idle else {
+            Log.write("transcribe file aborted: dictation started while picker open")
+            return
+        }
+
+        let context = beginOperation(kind: .fileTranscription, ownsRecovery: false)
+        let operationID = context.id
         let cancelFlag = CancellationFlag()
-        activeOperationID = operationID
+        context.fileCancelFlag = cancelFlag
         activeFileCancelFlag = cancelFlag
 
         phase = .transcribing
         onMenuRefresh()
         overlay.model.accentHex = state.activeModel.accentHex
+        overlay.model.badgeStyle = .translation
         overlay.model.translationBadge = nil
         overlay.show(.transcribing, anchor: nil)
 
@@ -236,8 +318,10 @@ extension DictationCoordinator {
                 guard !cancelFlag.isCancelled else { return }
                 guard !samples.isEmpty else {
                     DispatchQueue.main.async {
-                        guard self.activeOperationID == operationID else { return }
-                        self.activeFileCancelFlag = nil
+                        guard self.activeOperationID == operationID, self.operationContext === context else { return }
+                        if self.activeFileCancelFlag === cancelFlag { self.activeFileCancelFlag = nil }
+                        context.fileCancelFlag = nil
+                        self.finishOperation(context)
                         self.phase = .idle
                         self.onMenuRefresh()
                         self.overlay.message(L10n.tr("overlay.silence"), autoHide: 1.8)
@@ -245,7 +329,10 @@ extension DictationCoordinator {
                     return
                 }
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.activeOperationID == operationID, !cancelFlag.isCancelled else { return }
+                    guard let self,
+                          self.activeOperationID == operationID,
+                          self.operationContext === context,
+                          !cancelFlag.isCancelled else { return }
                     self.engine.transcribeLongAudio(
                         samples,
                         shouldCancel: { cancelFlag.isCancelled },
@@ -253,8 +340,12 @@ extension DictationCoordinator {
                             Log.write("file transcription progress=\(Int((fraction * 100).rounded()))%")
                         }
                     ) { [weak self] result in
-                        guard let self, self.activeOperationID == operationID else { return }
-                        self.activeFileCancelFlag = nil
+                        guard let self,
+                              self.activeOperationID == operationID,
+                              self.operationContext === context else { return }
+                        if self.activeFileCancelFlag === cancelFlag { self.activeFileCancelFlag = nil }
+                        context.fileCancelFlag = nil
+                        self.finishOperation(context)
                         self.phase = .idle
                         switch result {
                         case .success(let text):
@@ -279,6 +370,7 @@ extension DictationCoordinator {
                         case .failure(let error):
                             if error is CancellationError {
                                 self.onMenuRefresh()
+                                self.overlay.hide()
                                 return
                             }
                             Log.write("file transcription failed: \(error.localizedDescription)")
@@ -293,8 +385,10 @@ extension DictationCoordinator {
                 }
                 Log.write("audio file load failed: \(error.localizedDescription)")
                 DispatchQueue.main.async {
-                    guard self.activeOperationID == operationID else { return }
-                    self.activeFileCancelFlag = nil
+                    guard self.activeOperationID == operationID, self.operationContext === context else { return }
+                    if self.activeFileCancelFlag === cancelFlag { self.activeFileCancelFlag = nil }
+                    context.fileCancelFlag = nil
+                    self.finishOperation(context)
                     self.phase = .idle
                     self.onMenuRefresh()
                     let message = (error as? AudioFile.AudioFileError)?.errorDescription
