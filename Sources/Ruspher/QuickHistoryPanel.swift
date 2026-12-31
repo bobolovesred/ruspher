@@ -15,6 +15,11 @@ final class QuickHistoryController: NSObject, NSWindowDelegate {
     init(history: HistoryStore) {
         self.history = history
     }
+    deinit {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+        }
+    }
 
     var isVisible: Bool {
         panel?.isVisible ?? false
@@ -29,14 +34,17 @@ final class QuickHistoryController: NSObject, NSWindowDelegate {
     }
 
     func show() {
-        previousApp = NSWorkspace.shared.frontmostApplication
-        if previousApp?.bundleIdentifier == Bundle.main.bundleIdentifier {
+        let front = NSWorkspace.shared.frontmostApplication
+        if front?.bundleIdentifier != Bundle.main.bundleIdentifier {
+            previousApp = front
+        } else if previousApp?.isTerminated == true {
             previousApp = nil
         }
 
         model.allEntries = history.entries
         model.query = ""
         model.selectedIndex = 0
+        model.hoveredID = nil
         model.copiedID = nil
         model.focusToken = UUID()
 
@@ -142,6 +150,11 @@ final class QuickHistoryController: NSObject, NSWindowDelegate {
                 }
                 return nil
             case 36, 76: // Return / Enter
+                // Let the input method confirm an active composition instead of
+                // inserting the highlighted snippet mid-composition.
+                if self.isComposingText() {
+                    return event
+                }
                 if items.indices.contains(self.model.selectedIndex) {
                     self.commitInsert(items[self.model.selectedIndex].text)
                 } else {
@@ -166,6 +179,16 @@ final class QuickHistoryController: NSObject, NSWindowDelegate {
         }
     }
 
+    private func isComposingText() -> Bool {
+        guard let responder = panel?.firstResponder else { return false }
+        if let client = responder as? NSTextInputClient, client.hasMarkedText() {
+            return true
+        }
+        if let textView = responder as? NSTextView, textView.hasMarkedText() {
+            return true
+        }
+        return false
+    }
     private func removeKeyMonitor() {
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
@@ -189,6 +212,7 @@ final class QuickHistoryModel: ObservableObject {
         }
     }
     @Published var selectedIndex: Int = 0
+    @Published var hoveredID: UUID?
     @Published var copiedID: UUID?
     @Published var focusToken: UUID = UUID()
 
@@ -299,18 +323,19 @@ private struct QuickHistoryView: View {
                     ScrollView {
                         LazyVStack(spacing: 2) {
                             ForEach(Array(items.enumerated()), id: \.element.id) { index, entry in
-                                row(entry, isSelected: index == model.selectedIndex)
-                                    .id(entry.id)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        model.selectedIndex = index
-                                        onSelectInsert(entry)
+                                row(
+                                    entry,
+                                    isSelected: index == model.selectedIndex,
+                                    isHovered: model.hoveredID == entry.id
+                                )
+                                .id(entry.id)
+                                .onHover { hovering in
+                                    if hovering {
+                                        model.hoveredID = entry.id
+                                    } else if model.hoveredID == entry.id {
+                                        model.hoveredID = nil
                                     }
-                                    .onHover { hovering in
-                                        if hovering {
-                                            model.selectedIndex = index
-                                        }
-                                    }
+                                }
                             }
                         }
                         .padding(6)
@@ -357,36 +382,42 @@ private struct QuickHistoryView: View {
         }
     }
 
-    private func row(_ entry: HistoryEntry, isSelected: Bool) -> some View {
+    private func row(_ entry: HistoryEntry, isSelected: Bool, isHovered: Bool) -> some View {
         HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(entry.text.replacingOccurrences(of: "\n", with: " ↵ "))
-                    .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(.white.opacity(isSelected ? 0.96 : 0.82))
-                    .lineLimit(1)
-                HStack(spacing: 6) {
-                    Text(entry.appName)
-                    Text("·")
-                    Text(Self.timeFormatter.string(from: entry.date))
-                        .monospacedDigit()
-                    if let pair = entry.translationPair {
-                        Text("·")
-                        Text(pair)
-                            .foregroundStyle(Color(red: 0.96, green: 0.77, blue: 0.26).opacity(0.85))
+            Button {
+                onSelectInsert(entry)
+            } label: {
+                HStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.text.replacingOccurrences(of: "\n", with: " ↵ "))
+                            .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+                            .foregroundStyle(.white.opacity(isSelected ? 0.96 : 0.82))
+                            .lineLimit(1)
+                        HStack(spacing: 6) {
+                            Text(entry.appName)
+                            Text("·")
+                            Text(Self.timeFormatter.string(from: entry.date))
+                                .monospacedDigit()
+                            if let pair = entry.translationPair {
+                                Text("·")
+                                Text(pair)
+                                    .foregroundStyle(Color(red: 0.96, green: 0.77, blue: 0.26).opacity(0.85))
+                            }
+                        }
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(isSelected ? 0.56 : 0.36))
                     }
+                    Spacer(minLength: 8)
                 }
-                .font(.system(size: 10.5))
-                .foregroundStyle(.white.opacity(isSelected ? 0.56 : 0.36))
+                .contentShape(Rectangle())
             }
-
-            Spacer(minLength: 8)
-
+            .buttonStyle(.plain)
             Button {
                 onSelectCopy(entry)
             } label: {
                 Image(systemName: "doc.on.doc")
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(isSelected ? 0.72 : 0.36))
+                    .foregroundStyle(.white.opacity(isSelected || isHovered ? 0.72 : 0.36))
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(.borderless)
@@ -396,11 +427,21 @@ private struct QuickHistoryView: View {
         .padding(.vertical, 7)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isSelected ? Color(red: 0.59, green: 0.46, blue: 1.0).opacity(0.22) : Color.clear)
+                .fill(rowBackground(isSelected: isSelected, isHovered: isHovered))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(isSelected ? Color(red: 0.59, green: 0.46, blue: 1.0).opacity(0.35) : Color.clear, lineWidth: 0.6)
         )
+    }
+
+    private func rowBackground(isSelected: Bool, isHovered: Bool) -> Color {
+        if isSelected {
+            return Color(red: 0.59, green: 0.46, blue: 1.0).opacity(0.22)
+        }
+        if isHovered {
+            return Color.white.opacity(0.05)
+        }
+        return Color.clear
     }
 }

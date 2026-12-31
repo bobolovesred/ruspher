@@ -9,6 +9,8 @@ final class ScratchpadModel: ObservableObject {
         }
     }
 
+    @Published var focusToken: UUID = UUID()
+
     private let fileURL: URL
     private let writeQueue = DispatchQueue(label: "dev.ruspher.scratchpad", qos: .utility)
     private var saveWork: DispatchWorkItem?
@@ -23,8 +25,12 @@ final class ScratchpadModel: ObservableObject {
             baseDirectory = appSupport.appendingPathComponent("Ruspher", isDirectory: true)
         }
         self.fileURL = baseDirectory.appendingPathComponent("scratchpad.txt")
-        if let loaded = try? String(contentsOf: fileURL, encoding: .utf8) {
-            self.text = loaded
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            do {
+                self.text = try String(contentsOf: fileURL, encoding: .utf8)
+            } catch {
+                Log.write("Scratchpad: failed to read scratchpad.txt: \(error.localizedDescription)")
+            }
         }
         self.isInitialized = true
     }
@@ -57,11 +63,15 @@ final class ScratchpadModel: ObservableObject {
     private func persist(_ snapshot: String) {
         let target = fileURL
         writeQueue.async {
-            try? FileManager.default.createDirectory(
-                at: target.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            try? snapshot.write(to: target, atomically: true, encoding: .utf8)
+            do {
+                try FileManager.default.createDirectory(
+                    at: target.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                try snapshot.write(to: target, atomically: true, encoding: .utf8)
+            } catch {
+                Log.write("Scratchpad: failed to write scratchpad.txt: \(error.localizedDescription)")
+            }
         }
     }
 }
@@ -123,8 +133,8 @@ final class ScratchpadController: NSObject, NSWindowDelegate {
                     let text = self.model.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !text.isEmpty else { return }
                     let target = self.previousApp
-                    self.hide()
-                    if let target {
+                    self.hide(restoreFocus: false)
+                    if let target, !target.isTerminated {
                         target.activate(options: [])
                     }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
@@ -141,17 +151,24 @@ final class ScratchpadController: NSObject, NSWindowDelegate {
         }
 
         panel?.title = L10n.tr("scratchpad.title")
+        model.focusToken = UUID()
         NSApp.activate(ignoringOtherApps: true)
         panel?.makeKeyAndOrderFront(nil)
     }
 
-    func hide() {
+    func hide(restoreFocus: Bool = true) {
         model.flush()
         panel?.orderOut(nil)
+        if restoreFocus, let app = previousApp, !app.isTerminated {
+            app.activate(options: [])
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
         model.flush()
+        if let app = previousApp, !app.isTerminated {
+            app.activate(options: [])
+        }
     }
 }
 
@@ -161,6 +178,7 @@ private struct ScratchpadView: View {
     var onInsert: () -> Void
     var onClear: () -> Void
     @Environment(\.colorScheme) private var colorScheme
+    @FocusState private var isEditorFocused: Bool
 
     private var palette: RSPalette { RSPalette(colorScheme: colorScheme) }
     private var hasText: Bool {
@@ -176,6 +194,7 @@ private struct ScratchpadView: View {
                     .font(.system(size: 13.5))
                     .foregroundStyle(palette.ink)
                     .scrollContentBackground(.hidden)
+                    .focused($isEditorFocused)
                     .padding(.horizontal, 16)
                     .padding(.top, 34)
                     .padding(.bottom, 10)
@@ -220,5 +239,15 @@ private struct ScratchpadView: View {
             }
         }
         .tint(palette.primaryBg)
+        .onAppear {
+            DispatchQueue.main.async {
+                isEditorFocused = true
+            }
+        }
+        .onChange(of: model.focusToken) { _, _ in
+            DispatchQueue.main.async {
+                isEditorFocused = true
+            }
+        }
     }
 }
