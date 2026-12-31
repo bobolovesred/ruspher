@@ -67,4 +67,8 @@ final class PermissionsCoordinator {
         permissionTimer?.invalidate()
         permissionTimer = nil
     }
+
+    deinit {
+        stop()
+    }
 }

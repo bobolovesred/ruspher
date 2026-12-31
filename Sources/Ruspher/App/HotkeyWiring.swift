@@ -106,9 +106,4 @@ final class HotkeyWiring {
         }
         globalHotkey.register()
     }
-
-    func restartListening() {
-        hotkey.stop()
-        hotkey.start()
-    }
 }

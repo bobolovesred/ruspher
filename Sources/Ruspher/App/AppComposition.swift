@@ -5,8 +5,8 @@ import Foundation
 /// Composition root: owns long-lived services and wires them together.
 /// `AppDelegate` only forwards NSApplication lifecycle events here.
 final class AppComposition {
-    let state = AppState()
-    let history = HistoryStore()
+    let state: AppState
+    let history: HistoryStore
     let recorder = AudioRecorder()
     let ducker = AudioDucker()
     let engine = TranscriptionEngine()
@@ -102,10 +102,22 @@ final class AppComposition {
         state: state
     )
 
-    init(arguments: [String] = CommandLine.arguments, defaults: UserDefaults = .standard) {
+    init(
+        arguments: [String] = CommandLine.arguments,
+        defaults: UserDefaults = .standard,
+        secretStore: SecretStoring = FileSecretStore.shared,
+        historyDirectory: URL? = nil,
+        loadInputDevices: Bool = true
+    ) {
         self.arguments = arguments
+        self.state = AppState(
+            defaults: defaults,
+            secretStore: secretStore,
+            loadInputDevices: loadInputDevices
+        )
+        self.history = HistoryStore(directory: historyDirectory)
         self.preferences = UserDefaultsOnboardingPreferences(defaults: defaults)
-        self.isPreviewing = arguments.contains("--preview")
+        self.isPreviewing = DesignPreviewSelection.parse(arguments: arguments).isPreviewing
     }
 
     // MARK: - Lifecycle

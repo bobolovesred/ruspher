@@ -1,6 +1,30 @@
 import AppKit
 import Combine
 
+/// Pure enabled/hidden rules derived from app state, kept separate from AppKit
+/// menu items so they can be unit-tested without a status bar.
+struct StatusMenuSnapshot: Equatable {
+    let updateVersion: String?
+    let hasLastText: Bool
+    let hasLastAudio: Bool
+    let hasPendingRecovery: Bool
+    let isIdle: Bool
+    let modelBusy: Bool
+    let modelReady: Bool
+    let translatorEnabled: Bool
+
+    var updateVisible: Bool { updateVersion != nil }
+    var copyLastEnabled: Bool { hasLastText }
+    var pasteLastEnabled: Bool { hasLastText }
+    var translateLastVisible: Bool { translatorEnabled }
+    var translateLastEnabled: Bool { translatorEnabled && isIdle && hasLastText }
+    var recoverVisible: Bool { hasPendingRecovery }
+    var recoverEnabled: Bool { hasPendingRecovery && isIdle && modelReady && !modelBusy }
+    var retranscribeLastEnabled: Bool { hasLastAudio && isIdle && !modelBusy }
+    var transcribeFileEnabled: Bool { modelReady && isIdle && !modelBusy }
+    var retranscribeModelEnabled: Bool { isIdle && !modelBusy }
+}
+
 /// Owns the menu bar status item, builds the menu and keeps dynamic items in
 /// sync with application state. All menu actions target `AppCommandRouter`.
 final class StatusMenuController: NSObject {
@@ -66,6 +90,19 @@ final class StatusMenuController: NSObject {
 
         state.$availableUpdate
             .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.refreshMenu()
+            }
+            .store(in: &cancellables)
+
+        // Model download/load and catalog changes may originate outside
+        // ModelCoordinator's explicit callbacks; keep the menu in sync anyway.
+        state.$modelReady.map { _ in () }
+            .merge(with: state.$statusText.map { _ in () })
+            .merge(with: state.$modelDownloading.map { _ in () })
+            .merge(with: state.$activeModelID.map { _ in () })
+            .merge(with: state.$models.map { _ in () })
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.refreshMenu()
@@ -248,37 +285,42 @@ final class StatusMenuController: NSObject {
 
     func refreshMenu() {
         let active = state.activeModel
-        let isIdle = (dictation.phase == .idle)
+        let snapshot = StatusMenuSnapshot(
+            updateVersion: state.availableUpdate?.version,
+            hasLastText: dictation.hasLastText,
+            hasLastAudio: dictation.hasLastAudio,
+            hasPendingRecovery: dictation.hasPendingRecovery,
+            isIdle: dictation.phase == .idle,
+            modelBusy: models.isLoadingModel || state.modelDownloading,
+            modelReady: state.modelReady,
+            translatorEnabled: state.settings.translatorEnabled
+        )
 
-        updateMenuItem?.title = state.availableUpdate.map { L10n.tr("menu.update_available_version", $0.version) }
+        updateMenuItem?.title = snapshot.updateVersion.map { L10n.tr("menu.update_available_version", $0) }
             ?? L10n.tr("menu.update_available")
-        updateMenuItem?.isHidden = state.availableUpdate == nil
-        updateSeparatorItem?.isHidden = state.availableUpdate == nil
+        updateMenuItem?.isHidden = !snapshot.updateVisible
+        updateSeparatorItem?.isHidden = !snapshot.updateVisible
 
         modelStatusItem?.title = state.modelReady
             ? L10n.tr("menu.model_ready_named", active.name)
             : state.statusText
         modelStatusItem?.image = menuSymbol(state.modelReady ? "checkmark.circle" : "cpu")
-        let hasLastText = dictation.hasLastText
-        copyLastItem?.isEnabled = hasLastText
-        pasteLastItem?.isEnabled = hasLastText
+        copyLastItem?.isEnabled = snapshot.copyLastEnabled
+        pasteLastItem?.isEnabled = snapshot.pasteLastEnabled
         translateDictateItem?.title = L10n.tr("menu.dictate_translate", state.translatorSettings.pairLabel)
         translateDictateItem?.isHidden = !state.settings.translatorEnabled
         translateLastItem?.title = L10n.tr("menu.translate_last", state.translatorSettings.pairLabel)
-        translateLastItem?.isHidden = !state.settings.translatorEnabled
-        translateLastItem?.isEnabled = state.settings.translatorEnabled && isIdle && hasLastText
+        translateLastItem?.isHidden = !snapshot.translateLastVisible
+        translateLastItem?.isEnabled = snapshot.translateLastEnabled
 
-        let hasAudio = dictation.hasLastAudio
-        let modelBusy = models.isLoadingModel || state.modelDownloading
-        let showRecover = dictation.hasPendingRecovery && isIdle
-        recoverItem?.isHidden = !dictation.hasPendingRecovery
-        recoverItem?.isEnabled = showRecover && state.modelReady && !modelBusy
-        recoverSeparatorItem?.isHidden = !dictation.hasPendingRecovery
-        retranscribeLastItem?.isEnabled = hasAudio && isIdle && !modelBusy
-        transcribeFileItem?.isEnabled = state.modelReady && isIdle && !modelBusy
+        recoverItem?.isHidden = !snapshot.recoverVisible
+        recoverItem?.isEnabled = snapshot.recoverEnabled
+        recoverSeparatorItem?.isHidden = !snapshot.recoverVisible
+        retranscribeLastItem?.isEnabled = snapshot.retranscribeLastEnabled
+        transcribeFileItem?.isEnabled = snapshot.transcribeFileEnabled
         if let retranscribeMenu = retranscribeSubmenu {
             retranscribeMenu.removeAllItems()
-            if hasAudio {
+            if snapshot.hasLastAudio {
                 let installedModels = state.models.filter { ModelManager.shared.isPresent($0) }
                 for preset in installedModels {
                     let isActive = preset.id == active.id && state.modelReady
@@ -286,7 +328,7 @@ final class StatusMenuController: NSObject {
                     item.representedObject = preset.id
                     item.target = commands
                     item.state = isActive ? .on : .off
-                    item.isEnabled = isIdle && !modelBusy
+                    item.isEnabled = snapshot.retranscribeModelEnabled
                     retranscribeMenu.addItem(item)
                 }
             } else {
@@ -307,7 +349,7 @@ final class StatusMenuController: NSObject {
             item.representedObject = preset.id
             item.target = commands
             item.state = isActive ? .on : .off
-            item.isEnabled = !modelBusy
+            item.isEnabled = !snapshot.modelBusy
             submenu.addItem(item)
         }
 

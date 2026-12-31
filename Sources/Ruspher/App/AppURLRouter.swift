@@ -13,7 +13,22 @@ enum AppCommand: String, Equatable {
     case transcribeFile = "transcribe-file"
 }
 
-/// Pure parser for the `ruspher://` URL scheme.
+/// Target for parsed URL-scheme commands. Lets routing be tested with a spy
+/// without constructing the full AppKit dependency graph.
+protocol AppCommandTarget: AnyObject {
+    func toggleDictation()
+    func toggleTranslateDictation()
+    func toggleCommandMode()
+    func pasteLastTranscript()
+    func toggleQuickHistory()
+    func toggleScratchpad()
+    func openSettings()
+    func openStats()
+    func openModels()
+    func transcribeAudioFile()
+}
+
+/// Pure parser and dispatcher for the `ruspher://` URL scheme.
 enum AppURLRouter {
     static func parse(_ url: URL) -> (action: String, command: AppCommand?)? {
         guard url.scheme?.lowercased() == "ruspher" else { return nil }
@@ -34,6 +49,31 @@ enum AppURLRouter {
         case "models": return .models
         case "transcribe-file", "file": return .transcribeFile
         default: return nil
+        }
+    }
+
+    static func dispatch(_ command: AppCommand, to target: AppCommandTarget) {
+        switch command {
+        case .dictate:
+            target.toggleDictation()
+        case .translate:
+            target.toggleTranslateDictation()
+        case .command:
+            target.toggleCommandMode()
+        case .pasteLast:
+            target.pasteLastTranscript()
+        case .quickHistory:
+            target.toggleQuickHistory()
+        case .scratchpad:
+            target.toggleScratchpad()
+        case .settings:
+            target.openSettings()
+        case .stats:
+            target.openStats()
+        case .models:
+            target.openModels()
+        case .transcribeFile:
+            target.transcribeAudioFile()
         }
     }
 }

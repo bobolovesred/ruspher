@@ -53,8 +53,8 @@
 
 ```text
 Sources/Ruspher/
+  AppDelegate.swift              # только жизненный цикл NSApplication (26 строк)
   App/
-    AppDelegate.swift            # только жизненный цикл NSApplication (26 строк)
     AppComposition.swift         # сборка графа зависимостей, lifecycle, startup
     AppCommandRouter.swift       # @objc-действия меню + роутинг URL-схемы
     AppURLRouter.swift           # чистый парсер ruspher://
@@ -97,7 +97,7 @@ swift test
 ./build_app.sh            # smoke-сборка .app
 ```
 
-Было: 39 тестов. Стало: **77 тестов**, все зелёные (`swift test`, ~0.9 c).
+Было: 39 тестов. Стало: **91 тест**, все зелёные (`swift test`, ~1.5 c).
 
 ## Результаты
 
@@ -108,7 +108,7 @@ swift test
 | `DictationCoordinator.swift` | 1085 строк | 549 (+307 Actions, +164 Transform) |
 | `TextInserter.swift` | 1001 строка | 241 (+421 AX, +292 Clipboard, +92 Cache) |
 | Прямые `UserDefaults.standard` вне `SettingsStore`/`TextInserter` | 18 | 3 (`L10n` init, `UpdateChecker`) |
-| Тесты | 39 | 77 |
+| Тесты | 39 | 91 |
 
 Ключевые изменения:
 
@@ -132,7 +132,10 @@ swift test
   покрыта тестами; старые ключи удаляются только после успешной записи нового слота.
 - **Изменение поведения диктовки** — токены операций и порядок вызовов оверлея
   сохраняются 1:1; тесты на `TextTransformRunner` проверяют отмену и устаревшие колбэки.
-- **Поломка `@objc` селекторов меню** — селекторы остаются в `StatusMenuController`,
-  который становится `NSObject`-таргетом; AppDelegate делегирует ему действия.
-- **Порядок инициализации** — `AppComposition` создаётся в `applicationDidFinishLaunching`
-  и хранит те же lazy-зависимости, что и раньше; циклы замыканий разрываются через `[weak self]`.
+- **Поломка `@objc` селекторов меню** — все действия меню остаются `@objc`-методами
+  `AppCommandRouter` (`NSObject`-таргет пунктов меню); `StatusMenuController` только
+  строит меню, `AppDelegate` делегирует ему жизненный цикл и URL-схему.
+- **Порядок инициализации** — `AppComposition` создаётся как свойство `AppDelegate`
+  при его инициализации в `main.swift`, а `composition.start()` вызывается в
+  `applicationDidFinishLaunching`; композиция хранит те же lazy-зависимости, что и
+  раньше, а циклы замыканий разрываются через `[weak self]`.
