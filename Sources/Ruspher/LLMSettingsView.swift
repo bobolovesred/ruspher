@@ -20,7 +20,7 @@ struct LLMSettingsView: View {
     @State private var reloadToken = 0
 
     private var isOpenRouter: Bool {
-        state.translatorEndpoint.lowercased().contains("openrouter.ai")
+        state.settings.translatorEndpoint.lowercased().contains("openrouter.ai")
     }
 
     private var modelPresets: [String] {
@@ -37,7 +37,7 @@ struct LLMSettingsView: View {
     }
 
     private var modelsURL: URL? {
-        let raw = state.translatorEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = state.settings.translatorEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         if let range = raw.range(of: "/chat/completions", options: [.backwards, .caseInsensitive]) {
             return URL(string: String(raw[..<range.lowerBound]) + "/models")
         }
@@ -67,7 +67,7 @@ struct LLMSettingsView: View {
                             Text("Endpoint")
                                 .font(.system(size: 13))
                                 .frame(width: 72, alignment: .leading)
-                            TextField(TranslatorSettings.defaultEndpoint, text: $state.translatorEndpoint)
+                            TextField(TranslatorSettings.defaultEndpoint, text: $state.settings.translatorEndpoint)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(size: 12, design: .monospaced))
                         }
@@ -77,14 +77,14 @@ struct LLMSettingsView: View {
                                 .font(.system(size: 11))
                                 .foregroundStyle(.tertiary)
                             Button("Ollama") {
-                                state.translatorEndpoint = TranslatorSettings.defaultEndpoint
+                                state.settings.translatorEndpoint = TranslatorSettings.defaultEndpoint
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.mini)
                             Button("OpenRouter") {
-                                state.translatorEndpoint = TranslatorSettings.openRouterEndpoint
-                                if !state.translatorModel.contains("/") {
-                                    state.translatorModel = TranslatorSettings.openRouterDefaultModel
+                                state.settings.translatorEndpoint = TranslatorSettings.openRouterEndpoint
+                                if !state.settings.translatorModel.contains("/") {
+                                    state.settings.translatorModel = TranslatorSettings.openRouterDefaultModel
                                 }
                             }
                             .buttonStyle(.bordered)
@@ -102,7 +102,7 @@ struct LLMSettingsView: View {
                             Text(L10n.tr("llm.model"))
                                 .font(.system(size: 13))
                                 .frame(width: 72, alignment: .leading)
-                            TextField(TranslatorSettings.defaultModel, text: $state.translatorModel)
+                            TextField(TranslatorSettings.defaultModel, text: $state.settings.translatorModel)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(size: 12, design: .monospaced))
                         }
@@ -113,7 +113,7 @@ struct LLMSettingsView: View {
                                 .foregroundStyle(.tertiary)
                             ForEach(modelPresets, id: \.self) { preset in
                                 Button(preset) {
-                                    state.translatorModel = preset
+                                    state.settings.translatorModel = preset
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.mini)
@@ -136,7 +136,7 @@ struct LLMSettingsView: View {
                                 .font(.system(size: 12))
                         }
                         if TranslatorService.isInsecureRemoteEndpoint(
-                            endpoint: state.translatorEndpoint,
+                            endpoint: state.settings.translatorEndpoint,
                             apiKey: state.translatorAPIKey
                         ) {
                             HStack(spacing: 6) {
@@ -214,9 +214,9 @@ struct LLMSettingsView: View {
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 0) {
                                 ForEach(Array(filteredModels.enumerated()), id: \.element.id) { index, model in
-                                    let selected = state.translatorModel == model.id
+                                    let selected = state.settings.translatorModel == model.id
                                     Button {
-                                        state.translatorModel = model.id
+                                        state.settings.translatorModel = model.id
                                     } label: {
                                         HStack(spacing: 8) {
                                             VStack(alignment: .leading, spacing: 1) {
@@ -263,7 +263,7 @@ struct LLMSettingsView: View {
                 }
             }
         }
-        .task(id: "\(state.translatorEndpoint)|\(state.translatorAPIKey)|\(reloadToken)") {
+        .task(id: "\(state.settings.translatorEndpoint)|\(state.translatorAPIKey)|\(reloadToken)") {
             // Debounce typing/pasting keys so we don't hammer the provider with requests.
             try? await Task.sleep(nanoseconds: 600_000_000)
             guard !Task.isCancelled else { return }
@@ -272,9 +272,9 @@ struct LLMSettingsView: View {
         .onChange(of: state.translatorAPIKey) { _, newKey in
             let key = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
             if key.hasPrefix("sk-or-"), !isOpenRouter {
-                state.translatorEndpoint = TranslatorSettings.openRouterEndpoint
-                if !state.translatorModel.contains("/") {
-                    state.translatorModel = TranslatorSettings.openRouterDefaultModel
+                state.settings.translatorEndpoint = TranslatorSettings.openRouterEndpoint
+                if !state.settings.translatorModel.contains("/") {
+                    state.settings.translatorModel = TranslatorSettings.openRouterDefaultModel
                 }
             }
         }

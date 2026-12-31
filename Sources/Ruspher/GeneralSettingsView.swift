@@ -14,7 +14,7 @@ extension SettingsRootView {
                     Text(L10n.tr("lang.label"))
                         .font(.system(size: 13))
                     Spacer()
-                    Picker("", selection: $state.appLanguage) {
+                    Picker("", selection: $state.settings.appLanguage) {
                         ForEach(AppLanguage.allCases) { lang in
                             Text(lang.title).tag(lang)
                         }
@@ -85,7 +85,7 @@ extension SettingsRootView {
                     Text(L10n.tr("general.mic.device"))
                         .font(.system(size: 13))
                     Spacer()
-                    Picker("", selection: $state.inputDeviceUID) {
+                    Picker("", selection: $state.settings.inputDeviceUID) {
                         Text(L10n.tr("general.mic.system_default")).tag("")
                         if !state.availableInputDevices.isEmpty {
                             Divider()
@@ -94,10 +94,10 @@ extension SettingsRootView {
                                     .tag(device.id)
                             }
                         }
-                        if !state.inputDeviceUID.isEmpty,
-                           !state.availableInputDevices.contains(where: { $0.id == state.inputDeviceUID }) {
+                        if !state.settings.inputDeviceUID.isEmpty,
+                           !state.availableInputDevices.contains(where: { $0.id == state.settings.inputDeviceUID }) {
                             Divider()
-                            Text(L10n.tr("general.mic.disconnected")).tag(state.inputDeviceUID)
+                            Text(L10n.tr("general.mic.disconnected")).tag(state.settings.inputDeviceUID)
                         }
                     }
                     .labelsHidden()
@@ -123,7 +123,7 @@ extension SettingsRootView {
                         Text(L10n.tr("general.hotkeys.trigger"))
                             .font(.system(size: 13))
                         Spacer()
-                        Picker("", selection: $state.triggerKey) {
+                        Picker("", selection: $state.settings.triggerKey) {
                             ForEach(TriggerKey.allCases) { key in
                                 Text(key.title).tag(key)
                             }
@@ -135,11 +135,11 @@ extension SettingsRootView {
                     .padding(.vertical, 10)
 
                     Divider().padding(.leading, 14)
-                    shortcutRow(keys: [state.triggerKey.shortLabel], title: L10n.tr("general.hotkeys.hold"))
+                    shortcutRow(keys: [state.settings.triggerKey.shortLabel], title: L10n.tr("general.hotkeys.hold"))
                     Divider().padding(.leading, 14)
-                    shortcutRow(keys: [state.triggerKey.shortLabel, state.triggerKey == .rightShift ? "⌥" : "⇧"], title: L10n.tr("general.hotkeys.translate", state.translatorSettings.pairLabel))
+                    shortcutRow(keys: [state.settings.triggerKey.shortLabel, state.settings.triggerKey == .rightShift ? "⌥" : "⇧"], title: L10n.tr("general.hotkeys.translate", state.translatorSettings.pairLabel))
                     Divider().padding(.leading, 14)
-                    shortcutRow(keys: ["\(state.triggerKey.shortLabel) ×2"], title: L10n.tr("general.hotkeys.hands_free"))
+                    shortcutRow(keys: ["\(state.settings.triggerKey.shortLabel) ×2"], title: L10n.tr("general.hotkeys.hands_free"))
                     Divider().padding(.leading, 14)
                     shortcutRow(keys: ["⌃", "⌥", "Space"], title: L10n.tr("general.hotkeys.toggle"))
                     Divider().padding(.leading, 14)
@@ -183,7 +183,7 @@ extension SettingsRootView {
                         Text(L10n.tr("general.behavior.sounds"))
                             .font(.system(size: 13))
                         Spacer()
-                        Toggle("", isOn: $state.playSound)
+                        Toggle("", isOn: $state.settings.playSound)
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
@@ -197,7 +197,7 @@ extension SettingsRootView {
                         Text(L10n.tr("general.behavior.auto_space"))
                             .font(.system(size: 13))
                         Spacer()
-                        Toggle("", isOn: $state.autoSpace)
+                        Toggle("", isOn: $state.settings.autoSpace)
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
@@ -211,7 +211,7 @@ extension SettingsRootView {
                         Text(L10n.tr("general.behavior.smart_case"))
                             .font(.system(size: 13))
                         Spacer()
-                        Toggle("", isOn: $state.smartCase)
+                        Toggle("", isOn: $state.settings.smartCase)
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
@@ -225,7 +225,7 @@ extension SettingsRootView {
                         Text(L10n.tr("general.behavior.voice_commands"))
                             .font(.system(size: 13))
                         Spacer()
-                        Toggle("", isOn: $state.voiceCommands)
+                        Toggle("", isOn: $state.settings.voiceCommands)
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
@@ -239,7 +239,7 @@ extension SettingsRootView {
                         Text(L10n.tr("general.behavior.duck_audio"))
                             .font(.system(size: 13))
                         Spacer()
-                        Toggle("", isOn: $state.duckAudio)
+                        Toggle("", isOn: $state.settings.duckAudio)
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
@@ -258,7 +258,7 @@ extension SettingsRootView {
                         Text(L10n.tr("polish.level.label"))
                             .font(.system(size: 13))
                         Spacer()
-                        Picker("", selection: $state.polishLevel) {
+                        Picker("", selection: $state.settings.polishLevel) {
                             ForEach(PolishLevel.allCases) { level in
                                 Text(level.title).tag(level)
                             }
@@ -276,7 +276,7 @@ extension SettingsRootView {
                         Text(L10n.tr("polish.style.label"))
                             .font(.system(size: 13))
                         Spacer()
-                        Picker("", selection: $state.polishStyle) {
+                        Picker("", selection: $state.settings.polishStyle) {
                             ForEach(PolishStyle.allCases) { style in
                                 Text(style.title).tag(style)
                             }
@@ -294,7 +294,7 @@ extension SettingsRootView {
                 footer: L10n.tr("profiles.footer")
             ) {
                 VStack(spacing: 0) {
-                    if state.appProfiles.isEmpty {
+                    if state.settings.appProfiles.isEmpty {
                         HStack {
                             Text(L10n.tr("profiles.empty"))
                                 .font(.system(size: 12))
@@ -304,7 +304,7 @@ extension SettingsRootView {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                     } else {
-                        ForEach($state.appProfiles) { $profile in
+                        ForEach($state.settings.appProfiles) { $profile in
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack(spacing: 8) {
                                     Text(profile.appName)
@@ -315,7 +315,7 @@ extension SettingsRootView {
                                         .lineLimit(1)
                                     Spacer()
                                     Button {
-                                        state.appProfiles.removeAll { $0.id == profile.id }
+                                        state.settings.appProfiles.removeAll { $0.id == profile.id }
                                     } label: {
                                         Image(systemName: "trash")
                                             .font(.system(size: 12))
@@ -367,7 +367,7 @@ extension SettingsRootView {
                         }
 
                         Menu(L10n.tr("profiles.add_running")) {
-                            let existing = Set(state.appProfiles.map(\.bundleID))
+                            let existing = Set(state.settings.appProfiles.map(\.bundleID))
                             let running = NSWorkspace.shared.runningApplications
                                 .filter { $0.activationPolicy == .regular }
                                 .compactMap { app -> (String, String)? in
@@ -379,14 +379,14 @@ extension SettingsRootView {
                                 .sorted { $0.1.localizedCaseInsensitiveCompare($1.1) == .orderedAscending }
                             ForEach(running, id: \.0) { bundleID, name in
                                 Button(name) {
-                                    state.appProfiles.append(
+                                    state.settings.appProfiles.append(
                                         AppProfile(
                                             bundleID: bundleID,
                                             appName: name,
-                                            polishLevel: state.polishLevel,
-                                            polishStyle: state.polishStyle,
-                                            autoSpace: state.autoSpace,
-                                            smartCase: state.smartCase,
+                                            polishLevel: state.settings.polishLevel,
+                                            polishStyle: state.settings.polishStyle,
+                                            autoSpace: state.settings.autoSpace,
+                                            smartCase: state.settings.smartCase,
                                             stripTrailingPeriod: false
                                         )
                                     )

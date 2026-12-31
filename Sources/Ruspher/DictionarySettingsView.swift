@@ -14,7 +14,7 @@ extension SettingsRootView {
                     }
                     RSSecondaryButton(
                         title: L10n.tr("dict.export"),
-                        isEnabled: !state.replacements.isEmpty,
+                        isEnabled: !state.settings.replacements.isEmpty,
                         compact: true
                     ) {
                         exportDictionary()
@@ -33,7 +33,7 @@ extension SettingsRootView {
                 footer: L10n.tr("dict.rules.footer")
             ) {
                 VStack(spacing: 0) {
-                    ForEach($state.replacements) { $rule in
+                    ForEach($state.settings.replacements) { $rule in
                         HStack(spacing: 10) {
                             TextField(L10n.tr("dict.from_placeholder"), text: $rule.from)
                                 .textFieldStyle(.roundedBorder)
@@ -43,7 +43,7 @@ extension SettingsRootView {
                             TextField(L10n.tr("dict.to_placeholder"), text: $rule.to)
                                 .textFieldStyle(.roundedBorder)
                             Button {
-                                state.replacements.removeAll { $0.id == rule.id }
+                                state.settings.replacements.removeAll { $0.id == rule.id }
                             } label: {
                                 Image(systemName: "trash")
                                     .font(.system(size: 12))
@@ -59,7 +59,7 @@ extension SettingsRootView {
                     }
 
                     Button {
-                        state.replacements.append(Replacement(from: "", to: ""))
+                        state.settings.replacements.append(Replacement(from: "", to: ""))
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "plus.circle.fill")
@@ -85,7 +85,7 @@ extension SettingsRootView {
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
-        let cleaned = state.replacements.filter { !$0.from.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let cleaned = state.settings.replacements.filter { !$0.from.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {

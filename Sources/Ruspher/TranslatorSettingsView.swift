@@ -20,8 +20,8 @@ struct TranslatorSettingsView: View {
     @State private var isTesting = false
 
     private var translateComboLabel: String {
-        let mod = state.triggerKey == .rightShift ? "⌥" : "⇧"
-        return "\(state.triggerKey.shortLabel) + \(mod)"
+        let mod = state.settings.triggerKey == .rightShift ? "⌥" : "⇧"
+        return "\(state.settings.triggerKey.shortLabel) + \(mod)"
     }
 
     var body: some View {
@@ -44,7 +44,7 @@ struct TranslatorSettingsView: View {
                         Text(L10n.tr("translator.enable"))
                             .font(.system(size: 13))
                         Spacer()
-                        Toggle("", isOn: $state.translatorEnabled)
+                        Toggle("", isOn: $state.settings.translatorEnabled)
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
@@ -58,7 +58,7 @@ struct TranslatorSettingsView: View {
                         Text(L10n.tr("translator.pair"))
                             .font(.system(size: 13))
                         Spacer()
-                        Picker("", selection: $state.translatorSourceLang) {
+                        Picker("", selection: $state.settings.translatorSourceLang) {
                             ForEach(TranslationLanguage.allCases) { lang in
                                 Text("\(lang.code) · \(lang.title)").tag(lang)
                             }
@@ -67,9 +67,9 @@ struct TranslatorSettingsView: View {
                         .frame(maxWidth: 150)
 
                         Button {
-                            let oldSource = state.translatorSourceLang
-                            state.translatorSourceLang = state.translatorTargetLang
-                            state.translatorTargetLang = oldSource
+                            let oldSource = state.settings.translatorSourceLang
+                            state.settings.translatorSourceLang = state.settings.translatorTargetLang
+                            state.settings.translatorTargetLang = oldSource
                         } label: {
                             Image(systemName: "arrow.left.arrow.right")
                                 .font(.system(size: 11.5, weight: .medium))
@@ -77,7 +77,7 @@ struct TranslatorSettingsView: View {
                         .buttonStyle(.borderless)
                         .help(L10n.tr("translator.swap"))
 
-                        Picker("", selection: $state.translatorTargetLang) {
+                        Picker("", selection: $state.settings.translatorTargetLang) {
                             ForEach(TranslationLanguage.allCases) { lang in
                                 Text("\(lang.code) · \(lang.title)").tag(lang)
                             }
@@ -94,7 +94,7 @@ struct TranslatorSettingsView: View {
                         Text(L10n.tr("translator.engine"))
                             .font(.system(size: 13))
                         Spacer()
-                        Picker("", selection: $state.translatorBackend) {
+                        Picker("", selection: $state.settings.translatorBackend) {
                             ForEach(TranslationBackend.allCases) { backend in
                                 Text(backend.title).tag(backend)
                             }
@@ -107,7 +107,7 @@ struct TranslatorSettingsView: View {
                 }
             }
 
-            if state.translatorBackend == .apple {
+            if state.settings.translatorBackend == .apple {
                 appleSection
             } else {
                 ollamaHintSection
@@ -115,7 +115,7 @@ struct TranslatorSettingsView: View {
 
             testSection
         }
-        .task(id: "\(state.translatorSourceLang.rawValue)-\(state.translatorTargetLang.rawValue)-\(state.translatorBackend.rawValue)") {
+        .task(id: "\(state.settings.translatorSourceLang.rawValue)-\(state.settings.translatorTargetLang.rawValue)-\(state.settings.translatorBackend.rawValue)") {
             downloadMessage = nil
             await refreshPackStatus()
         }
@@ -161,8 +161,8 @@ struct TranslatorSettingsView: View {
                         #if canImport(Translation)
                         if #available(macOS 15.0, *) {
                             ApplePackDownloadButton(
-                                source: state.translatorSourceLang,
-                                target: state.translatorTargetLang,
+                                source: state.settings.translatorSourceLang,
+                                target: state.settings.translatorTargetLang,
                                 onStatusMessage: { msg in
                                     downloadMessage = msg
                                 },
@@ -218,11 +218,11 @@ struct TranslatorSettingsView: View {
         ) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(state.translatorEndpoint)
+                    Text(state.settings.translatorEndpoint)
                         .font(.system(size: 12, design: .monospaced))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Text(state.translatorModel)
+                    Text(state.settings.translatorModel)
                         .font(.system(size: 11.5, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -288,11 +288,11 @@ struct TranslatorSettingsView: View {
     }
 
     private func refreshPackStatus() async {
-        guard state.translatorBackend == .apple else { return }
+        guard state.settings.translatorBackend == .apple else { return }
         isCheckingPack = true
         packStatus = await TranslatorService.checkApplePackStatus(
-            from: state.translatorSourceLang,
-            to: state.translatorTargetLang
+            from: state.settings.translatorSourceLang,
+            to: state.settings.translatorTargetLang
         )
         isCheckingPack = false
     }

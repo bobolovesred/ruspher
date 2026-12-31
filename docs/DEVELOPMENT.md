@@ -12,6 +12,18 @@ swift test
 
 `dist/Ruspher.app` — приложение, `dist/Ruspher.dmg` — установочный образ. Модели в репозиторий не входят: при первом запуске GigaAM-v4 скачивается в `~/Library/Application Support/Ruspher/models/gigaam-v4-e2e-rnnt-Q8_0.gguf`. Остальные встроенные пресеты и свои GGUF/BIN лежат в той же папке.
 
+## Архитектура
+
+Краткая карта после рефакторинга и журнал изменений — в [docs/refactoring/README.md](refactoring/README.md).
+Основные каталоги:
+
+- `Sources/Ruspher/App/` — композиция, меню, окна, права, хоткеи, preview.
+- `Sources/Ruspher/Settings/` — `AppSettings` + `SettingsStore` (слот `appSettings.v2`) и миграция секрета.
+- `Sources/Ruspher/Text/` — замены, голосовые команды, сниппеты, `TextProcessor`.
+- `Sources/Ruspher/Dictation/` — координатор и его компоненты (`TextTransformRunner`, `AudioClipRetention`, `RecordingSession`).
+- `Sources/Ruspher/Insertion/` — `TextInserter` (AX/clipboard) и `InsertionStrategyCache`.
+- Тесты — `Tests/RuspherTests/` (несколько файлов по доменам).
+
 ## Модели
 
 Пресеты описаны в `Sources/Ruspher/ModelManager.swift` (`ModelPreset.builtIn`). Встроенные: GigaAM-v4, TinyASR RU · EN · UK (`en-ru-uk.tzf` + VAD/paragraph/LID файлы, скачиваются одним бандлом), Parakeet TDT v3, Whisper Large v3 Turbo, Whisper Small, Qwen3-ASR. Выбор и скачивание — **Настройки → Модели** или подменю модели в menu bar; активная модель хранится в `UserDefaults` под ключом `activeModelID`, свои — в `customModels`.

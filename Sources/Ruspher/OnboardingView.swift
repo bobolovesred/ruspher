@@ -141,10 +141,10 @@ struct OnboardingView: View {
                     icon: "keyboard",
                     iconColor: Color(red: 0.58, green: 0.45, blue: 1.0),
                     title: L10n.tr("onboarding.step1.title"),
-                    subtitle: L10n.tr("onboarding.step1.subtitle", state.triggerKey.shortLabel),
+                    subtitle: L10n.tr("onboarding.step1.subtitle", state.settings.triggerKey.shortLabel),
                     trailing: AnyView(
                         HStack(spacing: 4) {
-                            KeyCap(state.triggerKey.shortLabel)
+                            KeyCap(state.settings.triggerKey.shortLabel)
                         }
                     )
                 )

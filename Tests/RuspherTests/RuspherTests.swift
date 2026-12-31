@@ -488,7 +488,7 @@ final class RuspherTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let state = AppState(defaults: defaults, secretStore: InMemorySecretStore(), loadInputDevices: false)
-        state.replacements = [Replacement(from: "гитхаб", to: "GitHub")]
+        state.settings.replacements = [Replacement(from: "гитхаб", to: "GitHub")]
 
         let added = state.mergeReplacements([
             Replacement(from: "ГитХаб", to: "GitHubDuplicate"),
@@ -498,8 +498,8 @@ final class RuspherTests: XCTestCase {
         ])
 
         XCTAssertEqual(added, 1)
-        XCTAssertEqual(state.replacements.count, 2)
-        XCTAssertEqual(state.replacements.last?.to, "Kubernetes")
+        XCTAssertEqual(state.settings.replacements.count, 2)
+        XCTAssertEqual(state.settings.replacements.last?.to, "Kubernetes")
     }
 
     func testOverlayModelPushLevelSmoothsClampsAndResets() {
@@ -750,8 +750,8 @@ final class RuspherTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let state = AppState(defaults: defaults, secretStore: InMemorySecretStore(), loadInputDevices: false)
-        state.polishLevel = .light
-        state.polishStyle = .work
+        state.settings.polishLevel = .light
+        state.settings.polishStyle = .work
 
         let addedFirst = state.addStarterAppProfiles()
         XCTAssertGreaterThan(addedFirst, 0)
