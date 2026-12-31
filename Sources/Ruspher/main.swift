@@ -1,28 +1,45 @@
 import AppKit
 import Foundation
 
+func applyCLILanguage() {
+    let settings = SettingsStore(defaults: .standard).load()
+    L10n.configure(language: settings.appLanguage)
+}
+
+let cliAction: CLIArguments.Action
+do {
+    cliAction = try CLIArguments.parse(CommandLine.arguments)
+} catch let error as CLIArguments.ParseError {
+    let program = CommandLine.arguments.first.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Ruspher"
+    FileHandle.standardError.write(CLIArguments.errorMessage(for: error, program: program).data(using: .utf8)!)
+    Log.flush()
+    _exit(2)
+} catch {
+    FileHandle.standardError.write("Ruspher: \(error)\n".data(using: .utf8)!)
+    Log.flush()
+    _exit(2)
+}
+
+switch cliAction {
 // Accessibility diagnostics: focus the target field first.
-if CommandLine.arguments.contains("--ax-dump") {
+case .axDump:
+    applyCLILanguage()
     TextInserter.dumpFocusedElement()
     fflush(stdout)
     Log.flush()
     _exit(0)
-}
 
 // Headless Metal frame renderer, useful for shader work and visual QA:
 //   dist/Ruspher.app/Contents/MacOS/Ruspher --snapshot /tmp/orb.png recording 3 0.35
-if let index = CommandLine.arguments.firstIndex(of: "--snapshot"),
-   index + 1 < CommandLine.arguments.count {
-    let path = CommandLine.arguments[index + 1]
-    let mode = index + 2 < CommandLine.arguments.count ? CommandLine.arguments[index + 2] : "recording"
-    let seconds = index + 3 < CommandLine.arguments.count
-        ? Double(CommandLine.arguments[index + 3]) ?? 3
-        : 3
-    let level = index + 4 < CommandLine.arguments.count
-        ? Float(CommandLine.arguments[index + 4]) ?? 0
-        : 0
+case .snapshot(let options):
+    applyCLILanguage()
     do {
-        try CrystalSnapshot.run(path: path, modeName: mode, seconds: seconds, level: level)
+        try CrystalSnapshot.run(
+            path: options.path,
+            modeName: options.mode,
+            seconds: options.seconds,
+            level: options.level
+        )
         Log.flush()
         _exit(0)
     } catch {
@@ -30,10 +47,10 @@ if let index = CommandLine.arguments.firstIndex(of: "--snapshot"),
         Log.flush()
         _exit(1)
     }
-}
 
 // Model diagnostics: useful when tuning the recording limit or the backend.
-if CommandLine.arguments.contains("--model-info") {
+case .modelInfo:
+    applyCLILanguage()
     let engine = TranscriptionEngine()
     do {
         try engine.loadModelSync(at: ModelManager.shared.modelURL.path)
@@ -54,13 +71,11 @@ if CommandLine.arguments.contains("--model-info") {
         Log.flush()
         _exit(1)
     }
-}
 
 // Headless CLI mode, handy for testing the engine without the UI:
 //   .build/debug/Ruspher --transcribe path/to/audio.wav
-if let index = CommandLine.arguments.firstIndex(of: "--transcribe"),
-   index + 1 < CommandLine.arguments.count {
-    let path = CommandLine.arguments[index + 1]
+case .transcribe(let path):
+    applyCLILanguage()
     let engine = TranscriptionEngine()
     do {
         let started = Date()
@@ -84,20 +99,22 @@ if let index = CommandLine.arguments.firstIndex(of: "--transcribe"),
         Log.flush()
         _exit(1)
     }
-}
 
 // Insertion self-test (same bundle, so it uses the app's Accessibility grant):
 //   dist/Ruspher.app/Contents/MacOS/Ruspher --insert "проверка вставки"
 // Focus a text field first, then run it.
-if let index = CommandLine.arguments.firstIndex(of: "--insert"),
-   index + 1 < CommandLine.arguments.count {
-    let text = CommandLine.arguments[index + 1]
+case .insert(let text):
+    applyCLILanguage()
     let ok = TextInserter.insert(text)
     FileHandle.standardError.write("Ruspher: insert returned \(ok)\n".data(using: .utf8)!)
     RunLoop.main.run(until: Date().addingTimeInterval(1.5))
     fflush(stdout)
     Log.flush()
     _exit(0)
+
+// `--preview` is validated above and handled by DesignPreviewRunner once the GUI starts.
+case .preview, .gui:
+    break
 }
 
 let app = NSApplication.shared

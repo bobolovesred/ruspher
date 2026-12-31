@@ -1,5 +1,13 @@
 import Foundation
 
+private struct LossyDecodable<T: Decodable>: Decodable {
+    let value: T?
+
+    init(from decoder: Decoder) throws {
+        value = try? T(from: decoder)
+    }
+}
+
 /// Every persisted user preference in one Codable value.
 struct AppSettings: Codable, Equatable {
     var appLanguage: AppLanguage = .system
@@ -22,30 +30,77 @@ struct AppSettings: Codable, Equatable {
     var polishStyle: PolishStyle = .auto
     var appProfiles: [AppProfile] = []
 
+    private enum CodingKeys: String, CodingKey {
+        case appLanguage
+        case replacements
+        case playSound
+        case autoSpace
+        case smartCase
+        case voiceCommands
+        case duckAudio
+        case triggerKey
+        case inputDeviceUID
+        case translatorEnabled
+        case translatorBackend
+        case translatorSourceLang
+        case translatorTargetLang
+        case translatorEndpoint
+        case translatorModel
+        case polishLevel
+        case polishStyle
+        case appProfiles
+    }
+
     init() {}
 
     /// Lenient decoding so older/newer settings payloads keep working.
+    /// Every field falls back to its default independently; malformed elements
+    /// inside the array fields are skipped without discarding the whole array.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppSettings()
-        appLanguage = try c.decodeIfPresent(AppLanguage.self, forKey: .appLanguage) ?? d.appLanguage
-        replacements = try c.decodeIfPresent([Replacement].self, forKey: .replacements) ?? d.replacements
-        playSound = try c.decodeIfPresent(Bool.self, forKey: .playSound) ?? d.playSound
-        autoSpace = try c.decodeIfPresent(Bool.self, forKey: .autoSpace) ?? d.autoSpace
-        smartCase = try c.decodeIfPresent(Bool.self, forKey: .smartCase) ?? d.smartCase
-        voiceCommands = try c.decodeIfPresent(Bool.self, forKey: .voiceCommands) ?? d.voiceCommands
-        duckAudio = try c.decodeIfPresent(Bool.self, forKey: .duckAudio) ?? d.duckAudio
-        triggerKey = try c.decodeIfPresent(TriggerKey.self, forKey: .triggerKey) ?? d.triggerKey
-        inputDeviceUID = try c.decodeIfPresent(String.self, forKey: .inputDeviceUID) ?? d.inputDeviceUID
-        translatorEnabled = try c.decodeIfPresent(Bool.self, forKey: .translatorEnabled) ?? d.translatorEnabled
-        translatorBackend = try c.decodeIfPresent(TranslationBackend.self, forKey: .translatorBackend) ?? d.translatorBackend
-        translatorSourceLang = try c.decodeIfPresent(TranslationLanguage.self, forKey: .translatorSourceLang) ?? d.translatorSourceLang
-        translatorTargetLang = try c.decodeIfPresent(TranslationLanguage.self, forKey: .translatorTargetLang) ?? d.translatorTargetLang
-        translatorEndpoint = try c.decodeIfPresent(String.self, forKey: .translatorEndpoint) ?? d.translatorEndpoint
-        translatorModel = try c.decodeIfPresent(String.self, forKey: .translatorModel) ?? d.translatorModel
-        polishLevel = try c.decodeIfPresent(PolishLevel.self, forKey: .polishLevel) ?? d.polishLevel
-        polishStyle = try c.decodeIfPresent(PolishStyle.self, forKey: .polishStyle) ?? d.polishStyle
-        appProfiles = try c.decodeIfPresent([AppProfile].self, forKey: .appProfiles) ?? d.appProfiles
+        appLanguage = Self.decode(c, .appLanguage, default: d.appLanguage)
+        replacements = Self.decodeLossyArray(c, .replacements, default: d.replacements)
+        playSound = Self.decode(c, .playSound, default: d.playSound)
+        autoSpace = Self.decode(c, .autoSpace, default: d.autoSpace)
+        smartCase = Self.decode(c, .smartCase, default: d.smartCase)
+        voiceCommands = Self.decode(c, .voiceCommands, default: d.voiceCommands)
+        duckAudio = Self.decode(c, .duckAudio, default: d.duckAudio)
+        triggerKey = Self.decode(c, .triggerKey, default: d.triggerKey)
+        inputDeviceUID = Self.decode(c, .inputDeviceUID, default: d.inputDeviceUID)
+        translatorEnabled = Self.decode(c, .translatorEnabled, default: d.translatorEnabled)
+        translatorBackend = Self.decode(c, .translatorBackend, default: d.translatorBackend)
+        translatorSourceLang = Self.decode(c, .translatorSourceLang, default: d.translatorSourceLang)
+        translatorTargetLang = Self.decode(c, .translatorTargetLang, default: d.translatorTargetLang)
+        translatorEndpoint = Self.decode(c, .translatorEndpoint, default: d.translatorEndpoint)
+        translatorModel = Self.decode(c, .translatorModel, default: d.translatorModel)
+        polishLevel = Self.decode(c, .polishLevel, default: d.polishLevel)
+        polishStyle = Self.decode(c, .polishStyle, default: d.polishStyle)
+        appProfiles = Self.decodeLossyArray(c, .appProfiles, default: d.appProfiles)
+    }
+
+    private static func decode<T: Decodable>(
+        _ container: KeyedDecodingContainer<CodingKeys>,
+        _ key: CodingKeys,
+        default defaultValue: T
+    ) -> T {
+        do {
+            return try container.decodeIfPresent(T.self, forKey: key) ?? defaultValue
+        } catch {
+            return defaultValue
+        }
+    }
+
+    private static func decodeLossyArray<T: Decodable>(
+        _ container: KeyedDecodingContainer<CodingKeys>,
+        _ key: CodingKeys,
+        default defaultValue: [T]
+    ) -> [T] {
+        guard container.contains(key) else { return defaultValue }
+        guard let wrappers = try? container.decode([LossyDecodable<T>].self, forKey: key) else {
+            return defaultValue
+        }
+        return wrappers.compactMap(\.value)
     }
 }
 

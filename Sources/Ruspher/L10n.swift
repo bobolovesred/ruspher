@@ -25,13 +25,20 @@ enum L10n {
         case en
     }
 
-    private static var _overrideLanguage: AppLanguage = {
-        if let raw = UserDefaults.standard.string(forKey: "appLanguage"),
-           let parsed = AppLanguage(rawValue: raw) {
-            return parsed
-        }
-        return .system
-    }()
+    private static var _overrideLanguage: AppLanguage = .system
+
+    /// Explicitly sets the language used by `L10n` (called from `AppState` and
+    /// CLI entry points) instead of reading legacy `UserDefaults` keys.
+    static func configure(language: AppLanguage) {
+        overrideLanguage = language
+    }
+
+    /// Loads the persisted settings from the given defaults and applies their
+    /// `appLanguage`. Safe to call from headless CLI modes.
+    static func configure(from defaults: UserDefaults) {
+        let settings = SettingsStore(defaults: defaults).load()
+        configure(language: settings.appLanguage)
+    }
 
     static var overrideLanguage: AppLanguage {
         get {

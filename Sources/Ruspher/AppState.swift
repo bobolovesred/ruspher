@@ -16,7 +16,7 @@ final class AppState: ObservableObject {
             guard isInitialized, settings != oldValue else { return }
             settingsStore.save(settings)
             if settings.appLanguage != oldValue.appLanguage {
-                L10n.overrideLanguage = settings.appLanguage
+                L10n.configure(language: settings.appLanguage)
                 refreshStatusText()
             }
             if settings.replacements != oldValue.replacements || settings.voiceCommands != oldValue.voiceCommands {
@@ -90,7 +90,7 @@ final class AppState: ObservableObject {
         self.settings = loaded
         self.processor = TextProcessor(rules: loaded.replacements, voiceCommands: loaded.voiceCommands)
 
-        L10n.overrideLanguage = loaded.appLanguage
+        L10n.configure(language: loaded.appLanguage)
         statusText = L10n.tr("model.status.not_loaded")
         translatorAPIKey = secretMigrator.load()
 
@@ -148,7 +148,8 @@ final class AppState: ObservableObject {
     /// Merges imported dictionary rules, skipping blank keys and case-insensitive duplicates.
     @discardableResult
     func mergeReplacements(_ incoming: [Replacement]) -> Int {
-        var existing = Set(settings.replacements.map { $0.from.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+        var merged = settings.replacements
+        var existing = Set(merged.map { $0.from.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
         var added = 0
         for rule in incoming {
             let from = rule.from.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -156,8 +157,11 @@ final class AppState: ObservableObject {
             let key = from.lowercased()
             guard !existing.contains(key) else { continue }
             existing.insert(key)
-            settings.replacements.append(Replacement(from: from, to: rule.to))
+            merged.append(Replacement(from: from, to: rule.to))
             added += 1
+        }
+        if added > 0 {
+            settings.replacements = merged
         }
         return added
     }

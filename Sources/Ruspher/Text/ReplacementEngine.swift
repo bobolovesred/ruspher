@@ -6,11 +6,32 @@ struct Replacement: Codable, Identifiable, Equatable {
     var from: String
     var to: String
 
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case from
+        case to
+    }
+
     /// Starter dictionary used on first launch.
     static let defaults: [Replacement] = [
         Replacement(from: "гитхаб", to: "GitHub"),
         Replacement(from: "кубернетес", to: "Kubernetes")
     ]
+
+    init(id: UUID = UUID(), from: String, to: String) {
+        self.id = id
+        self.from = from
+        self.to = to
+    }
+
+    /// Lenient decoding for imported dictionaries that omit `id` and for
+    /// partially populated rules.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+        from = (try? c.decodeIfPresent(String.self, forKey: .from)) ?? ""
+        to = (try? c.decodeIfPresent(String.self, forKey: .to)) ?? ""
+    }
 }
 
 /// Pure text post-processing: dictionary replacements, snippet placeholders and
@@ -41,7 +62,7 @@ enum ReplacementEngine {
 
     static func compile(_ rules: [Replacement]) -> [CompiledRule] {
         rules.compactMap { rule in
-            guard !rule.from.isEmpty else { return nil }
+            guard !rule.from.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             let expandedTo = rule.to
                 .replacingOccurrences(of: "\\n", with: "\n")
                 .replacingOccurrences(of: "\\t", with: "\t")
