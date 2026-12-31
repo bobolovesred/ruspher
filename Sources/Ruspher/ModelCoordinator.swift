@@ -12,6 +12,31 @@ final class ModelCoordinator {
     private let onFirstRunReady: () -> Void
 
     private(set) var isLoadingModel = false
+    private var downloadGeneration: UInt64 = 0
+
+    static func shouldAcceptDownloadCallback(
+        generation: UInt64,
+        expectedGeneration: UInt64,
+        modelID: String,
+        currentDownloadingModelID: String?
+    ) -> Bool {
+        generation == expectedGeneration && currentDownloadingModelID == modelID
+    }
+
+    static func rollbackTarget(
+        previousModel: ModelPreset?,
+        failedModel: ModelPreset,
+        engineReady: Bool
+    ) -> ModelPreset? {
+        guard engineReady, let previousModel, previousModel.id != failedModel.id else {
+            return nil
+        }
+        return previousModel
+    }
+
+    static func deletionAllowed(isActive: Bool, canSwitchModel: Bool) -> Bool {
+        !isActive || canSwitchModel
+    }
 
     init(
         state: AppState,
@@ -52,6 +77,7 @@ final class ModelCoordinator {
             completion?(false)
             return
         }
+        let previousModel = ModelManager.shared.activeModel
         ModelManager.shared.activeModelID = preset.id
         state.syncModelsFromManager()
 
@@ -62,10 +88,15 @@ final class ModelCoordinator {
             completion?(false)
             return
         }
-        loadModel(preset, notify: notify, completion: completion)
+        loadModel(preset, notify: notify, previousModel: previousModel, completion: completion)
     }
 
-    func loadModel(_ preset: ModelPreset, notify: Bool, completion: ((Bool) -> Void)? = nil) {
+    func loadModel(
+        _ preset: ModelPreset,
+        notify: Bool,
+        previousModel: ModelPreset? = nil,
+        completion: ((Bool) -> Void)? = nil
+    ) {
         guard !isLoadingModel else {
             completion?(false)
             return
@@ -98,6 +129,26 @@ final class ModelCoordinator {
                 completion?(true)
             case .failure(let error):
                 Log.write("model load failed name=\(preset.name) error=\(error)")
+                if let restored = Self.rollbackTarget(
+                    previousModel: previousModel,
+                    failedModel: preset,
+                    engineReady: self.engine.isReady
+                ) {
+                    // TranscriptionEngine rolled back to the previous model;
+                    // keep coordinator state in sync so dictation stays usable.
+                    Log.write("model load failed; state restored to previous model \(restored.name)")
+                    ModelManager.shared.activeModelID = restored.id
+                    self.state.syncModelsFromManager()
+                    self.state.modelReady = true
+                    self.state.loadedArch = self.engine.loadedArch
+                    self.state.lastError = nil
+                    self.state.setStatus(key: "model.status.ready")
+                    self.overlay.model.accentHex = restored.accentHex
+                    self.onMenuRefresh()
+                    self.overlay.message(L10n.tr("overlay.model_error"), autoHide: 2.5)
+                    completion?(false)
+                    return
+                }
                 self.state.modelReady = false
                 self.state.loadedArch = nil
                 self.state.setStatus(key: "model.status.load_error")
@@ -121,12 +172,27 @@ final class ModelCoordinator {
         }
         onMenuRefresh()
 
+        downloadGeneration &+= 1
+        let generation = downloadGeneration
+
         ModelManager.shared.onProgress = { [weak self] modelID, progress in
-            guard let self, self.state.downloadingModelID == modelID else { return }
+            guard let self,
+                  Self.shouldAcceptDownloadCallback(
+                      generation: generation,
+                      expectedGeneration: self.downloadGeneration,
+                      modelID: modelID,
+                      currentDownloadingModelID: self.state.downloadingModelID
+                  ) else { return }
             self.state.downloadProgress = progress
         }
         ModelManager.shared.onFinish = { [weak self] modelID, result in
-            guard let self else { return }
+            guard let self,
+                  Self.shouldAcceptDownloadCallback(
+                      generation: generation,
+                      expectedGeneration: self.downloadGeneration,
+                      modelID: modelID,
+                      currentDownloadingModelID: self.state.downloadingModelID
+                  ) else { return }
             self.state.modelDownloading = false
             self.state.downloadingModelID = nil
             self.state.syncModelsFromManager()
@@ -152,6 +218,7 @@ final class ModelCoordinator {
     }
 
     func cancelDownload() {
+        downloadGeneration &+= 1
         ModelManager.shared.cancel()
         state.modelDownloading = false
         state.downloadingModelID = nil
@@ -164,6 +231,10 @@ final class ModelCoordinator {
         guard !isLoadingModel else { return }
         guard !state.modelDownloading || state.downloadingModelID != preset.id else { return }
         let wasActive = (preset.id == state.activeModelID)
+        guard Self.deletionAllowed(isActive: wasActive, canSwitchModel: canSwitchModel()) else {
+            overlay.message(L10n.tr("overlay.finish_dictation"), autoHide: 1.8)
+            return
+        }
         ModelManager.shared.delete(preset)
         state.syncModelsFromManager()
         if wasActive {

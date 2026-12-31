@@ -201,6 +201,9 @@ enum ModelManagerError: LocalizedError {
 final class ModelManager: NSObject, URLSessionDownloadDelegate {
     static let shared = ModelManager()
 
+    static let defaultMinBytes: Int64 = 5_000_000
+    static let localImportMinBytes: Int64 = 1_024
+
     private enum Keys {
         static let activeModelID = "activeModelID"
         static let customModels = "customModels"
@@ -210,10 +213,12 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
     var onFinish: ((String, Result<URL, Error>) -> Void)?
 
     private let defaults: UserDefaults
+    private let customModelsDirectory: URL?
     private var session: URLSession!
     private var task: URLSessionDownloadTask?
     private let stateLock = NSLock()
     private var _downloadingModelID: String?
+    private var currentTaskID: Int?
     private var resumeDataByModelID: [String: Data] = [:]
     private var downloadPlan: [ModelRemoteFile] = []
     private var downloadPlanIndex = 0
@@ -246,8 +251,8 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
         set {
             stateLock.lock()
             _activeModelID = newValue
+            persistActiveModelLocked(newValue)
             stateLock.unlock()
-            defaults.set(newValue, forKey: Keys.activeModelID)
         }
     }
 
@@ -265,8 +270,9 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
         return models.first(where: { $0.id == id }) ?? ModelPreset.builtIn[0]
     }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, modelsDirectory: URL? = nil) {
         self.defaults = defaults
+        self.customModelsDirectory = modelsDirectory
         if let data = defaults.data(forKey: Keys.customModels),
            let decoded = try? JSONDecoder().decode([ModelPreset].self, from: data) {
             self._customModels = decoded
@@ -286,8 +292,71 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
     }
 
     var modelsDirectory: URL {
+        if let customModelsDirectory {
+            return customModelsDirectory
+        }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("Ruspher/models", isDirectory: true)
+    }
+
+    // MARK: - File name / path safety
+
+    /// A single, non-empty, non-hidden path component without separators or
+    /// parent-directory markers.
+    static func isSafeFileName(_ name: String) -> Bool {
+        guard !name.isEmpty,
+              name != ".",
+              name != "..",
+              !name.hasPrefix("."),
+              !name.contains("/"),
+              !name.contains("\\"),
+              !name.contains("..") else {
+            return false
+        }
+        return !name.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
+    }
+
+    /// Extracts a safe basename from a raw (possibly percent-encoded) URL
+    /// component. Path separators are decoded first, then only the final
+    /// component is kept; unsafe results fall back to `fallback`.
+    static func sanitizedFileName(from raw: String, fallback: String) -> String {
+        let decoded = raw.removingPercentEncoding ?? raw
+        let components = decoded.split(whereSeparator: { $0 == "/" || $0 == "\\" })
+        if let last = components.last.map(String.init) {
+            let trimmed = last.trimmingCharacters(in: .whitespacesAndNewlines)
+            if isSafeFileName(trimmed) {
+                return trimmed
+            }
+        }
+        let safeFallback = fallback.trimmingCharacters(in: .whitespacesAndNewlines)
+        return isSafeFileName(safeFallback) ? safeFallback : "model.bin"
+    }
+
+    static func isPathInside(_ candidate: URL, root: URL) -> Bool {
+        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
+        let candidatePath = candidate.standardizedFileURL.resolvingSymlinksInPath().path
+        let normalizedRoot = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        return candidatePath.hasPrefix(normalizedRoot) && candidatePath.count > normalizedRoot.count
+    }
+
+    static func resolvedFileURL(fileName: String, in directory: URL) -> URL? {
+        guard isSafeFileName(fileName) else { return nil }
+        let candidate = directory.appendingPathComponent(fileName, isDirectory: false)
+        guard isPathInside(candidate, root: directory) else { return nil }
+        return candidate
+    }
+
+    func resolvedFileURL(for fileName: String) -> URL? {
+        Self.resolvedFileURL(fileName: fileName, in: modelsDirectory)
+    }
+
+    func minimumBytes(for model: ModelPreset) -> Int64 {
+        // Locally imported models are stored without a remote URL and may be
+        // small files; remote/built-in models keep the larger threshold.
+        if model.isCustom && model.remoteURLString == nil {
+            return Self.localImportMinBytes
+        }
+        return Self.defaultMinBytes
     }
 
     var modelURL: URL {
@@ -299,21 +368,31 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
     }
 
     func url(for model: ModelPreset) -> URL {
-        modelsDirectory.appendingPathComponent(model.fileName)
+        if let safe = resolvedFileURL(for: model.fileName) {
+            return safe
+        }
+        let fallback = Self.sanitizedFileName(from: "\(model.id).bin", fallback: "model.bin")
+        let candidate = modelsDirectory.appendingPathComponent(fallback, isDirectory: false)
+        if Self.isPathInside(candidate, root: modelsDirectory) {
+            return candidate
+        }
+        return modelsDirectory.appendingPathComponent("model.bin", isDirectory: false)
     }
 
     func isPresent(_ model: ModelPreset) -> Bool {
         let files = model.downloadFiles
         if files.isEmpty {
-            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url(for: model).path),
+            let fileURL = url(for: model)
+            guard Self.isPathInside(fileURL, root: modelsDirectory),
+                  let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
                   let size = attributes[.size] as? Int64 else {
                 return false
             }
-            return size > 5_000_000
+            return size > minimumBytes(for: model)
         }
         for file in files {
-            let fileURL = modelsDirectory.appendingPathComponent(file.fileName)
-            guard let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+            guard let fileURL = resolvedFileURL(for: file.fileName),
+                  let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
                   let size = attributes[.size] as? Int64,
                   size > file.minBytes else {
                 return false
@@ -326,26 +405,70 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
         let files = model.downloadFiles
         var totalBytes: Int64 = 0
         if files.isEmpty {
-            if let attributes = try? FileManager.default.attributesOfItem(atPath: url(for: model).path),
+            if let fileURL = resolvedFileURL(for: model.fileName),
+               let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
                let size = attributes[.size] as? Int64 {
                 totalBytes = size
             }
+            guard totalBytes > minimumBytes(for: model) else { return nil }
         } else {
             for file in files {
-                let fileURL = modelsDirectory.appendingPathComponent(file.fileName)
-                if let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
-                   let size = attributes[.size] as? Int64,
-                   size > file.minBytes {
-                    totalBytes += size
+                guard let fileURL = resolvedFileURL(for: file.fileName),
+                      let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+                      let size = attributes[.size] as? Int64,
+                      size > file.minBytes else {
+                    continue
                 }
+                totalBytes += size
             }
+            guard totalBytes > 0 else { return nil }
         }
-        guard totalBytes > 5_000_000 else { return nil }
         let mb = Double(totalBytes) / (1024 * 1024)
         return L10n.tr("model.size.mb", mb)
     }
 
     // MARK: - Download
+
+    static func isCurrentDownloadCallback(
+        callbackTaskIdentifier: Int,
+        callbackModelID: String?,
+        currentTaskIdentifier: Int?,
+        currentModelID: String?
+    ) -> Bool {
+        guard let callbackModelID, let currentModelID, let currentTaskIdentifier else { return false }
+        return callbackTaskIdentifier == currentTaskIdentifier && callbackModelID == currentModelID
+    }
+
+    static func isCompletedDownloadFile(at url: URL, file: ModelRemoteFile) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return false }
+        if file.isGzip {
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  let size = attributes[.size] as? Int64 else {
+                return false
+            }
+            return size > file.minBytes
+        }
+        do {
+            try verifyModelFile(
+                at: url,
+                fileName: file.remoteURL?.lastPathComponent ?? file.fileName,
+                expectedSHA256: file.sha256,
+                minBytes: file.minBytes
+            )
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    static func firstIncompleteDownloadIndex(in plan: [ModelRemoteFile], directory: URL) -> Int? {
+        plan.firstIndex { file in
+            guard let fileURL = resolvedFileURL(fileName: file.fileName, in: directory) else {
+                return true
+            }
+            return !isCompletedDownloadFile(at: fileURL, file: file)
+        }
+    }
 
     func download(model: ModelPreset? = nil) {
         let target = model ?? activeModel
@@ -353,6 +476,13 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
         guard !plan.isEmpty, plan.allSatisfy({ $0.remoteURL != nil }) else {
             DispatchQueue.main.async {
                 self.onFinish?(target.id, .failure(ModelManagerError.missingRemoteURL))
+            }
+            return
+        }
+        guard plan.allSatisfy({ resolvedFileURL(for: $0.fileName) != nil }),
+              resolvedFileURL(for: target.fileName) != nil else {
+            DispatchQueue.main.async {
+                self.onFinish?(target.id, .failure(ModelManagerError.invalidURL))
             }
             return
         }
@@ -369,12 +499,40 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
         stateLock.unlock()
 
         try? FileManager.default.createDirectory(at: modelsDirectory, withIntermediateDirectories: true)
-        startDownloadTask(for: plan[0], modelID: target.id, resumeData: savedResumeData)
+
+        // Reuse already completed bundle files instead of downloading them again.
+        let startIndex = Self.firstIncompleteDownloadIndex(in: plan, directory: modelsDirectory) ?? plan.count
+        if startIndex >= plan.count {
+            if let primary = resolvedFileURL(for: target.fileName) {
+                finishDownload(modelID: target.id, result: .success(primary))
+            } else {
+                failDownload(modelID: target.id, error: ModelManagerError.invalidURL)
+            }
+            return
+        }
+
+        stateLock.lock()
+        guard _downloadingModelID == target.id else {
+            stateLock.unlock()
+            return
+        }
+        downloadPlanIndex = startIndex
+        stateLock.unlock()
+
+        startDownloadTask(
+            for: plan[startIndex],
+            modelID: target.id,
+            resumeData: startIndex == 0 ? savedResumeData : nil
+        )
     }
 
     private func startDownloadTask(for file: ModelRemoteFile, modelID: String, resumeData: Data?) {
         guard let remoteURL = file.remoteURL else {
             failDownload(modelID: modelID, error: ModelManagerError.missingRemoteURL)
+            return
+        }
+        guard resolvedFileURL(for: file.fileName) != nil else {
+            failDownload(modelID: modelID, error: ModelManagerError.invalidURL)
             return
         }
 
@@ -387,7 +545,13 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
         }
         downloadTask.taskDescription = modelID
         stateLock.lock()
+        guard _downloadingModelID == modelID else {
+            stateLock.unlock()
+            downloadTask.cancel()
+            return
+        }
         self.task = downloadTask
+        self.currentTaskID = downloadTask.taskIdentifier
         stateLock.unlock()
         downloadTask.resume()
     }
@@ -406,16 +570,27 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
         let modelID = _downloadingModelID
         let wasBundle = downloadPlan.count > 1
         task = nil
+        currentTaskID = nil
         _downloadingModelID = nil
         downloadPlan = []
         downloadPlanIndex = 0
         stateLock.unlock()
         if let activeTask {
-            activeTask.cancel { [weak self] resumeData in
-                guard let self, let modelID, !wasBundle, let resumeData, !resumeData.isEmpty else { return }
-                self.stateLock.lock()
-                self.resumeDataByModelID[modelID] = resumeData
-                self.stateLock.unlock()
+            if wasBundle {
+                // No cross-launch resume for bundles; let URLSession discard
+                // the in-flight temporary file. Completed bundle files stay
+                // in place and are reused on the next attempt.
+                activeTask.cancel()
+            } else {
+                activeTask.cancel { [weak self] resumeData in
+                    guard let self, let modelID, let resumeData, !resumeData.isEmpty else { return }
+                    self.stateLock.lock()
+                    // Don't store resume data from an old download over a newer one.
+                    if self._downloadingModelID == nil {
+                        self.resumeDataByModelID[modelID] = resumeData
+                    }
+                    self.stateLock.unlock()
+                }
             }
         }
     }
@@ -444,15 +619,13 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
 
         let id = "custom-\(UUID().uuidString.prefix(8))"
         let rawFileName = url.lastPathComponent
-        let baseFileName: String
-        if rawFileName.isEmpty || rawFileName == "/" || rawFileName == "." || rawFileName == ".." {
-            baseFileName = "\(id).gguf"
-        } else {
-            baseFileName = rawFileName
-        }
+        let baseFileName = Self.sanitizedFileName(from: rawFileName, fallback: "\(id).gguf")
 
         let collides = allModels.contains(where: { $0.fileName == baseFileName })
-        let fileName = collides ? "\(id)-\(baseFileName)" : baseFileName
+        var fileName = collides ? "\(id)-\(baseFileName)" : baseFileName
+        if resolvedFileURL(for: fileName) == nil {
+            fileName = "\(id).gguf"
+        }
 
         let cleanedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName = cleanedName.isEmpty
@@ -476,8 +649,12 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
         at url: URL,
         fileName: String,
         expectedSHA256: String? = nil,
-        minBytes: Int64 = 5_000_000
+        minBytes: Int64 = 5_000_000,
+        within directory: URL? = nil
     ) throws {
+        if let directory, !isPathInside(url, root: directory) {
+            throw ModelManagerError.invalidURL
+        }
         let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
         let bytes = (attrs[.size] as? Int64) ?? 0
         guard bytes > minBytes else {
@@ -513,28 +690,63 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
     }
 
     func importLocalModel(from sourceURL: URL) throws -> ModelPreset {
-        let fileName = sourceURL.lastPathComponent
-        try Self.verifyModelFile(at: sourceURL, fileName: fileName, minBytes: 1_024)
+        let baseFileName = Self.sanitizedFileName(
+            from: sourceURL.lastPathComponent,
+            fallback: "local-\(UUID().uuidString.prefix(8)).bin"
+        )
+        try Self.verifyModelFile(
+            at: sourceURL,
+            fileName: baseFileName,
+            minBytes: Self.localImportMinBytes
+        )
 
         try FileManager.default.createDirectory(at: modelsDirectory, withIntermediateDirectories: true)
-        let destination = modelsDirectory.appendingPathComponent(fileName)
+        let id = "local-\(UUID().uuidString.prefix(8))"
 
-        if sourceURL.standardizedFileURL != destination.standardizedFileURL {
-            try? FileManager.default.removeItem(at: destination)
-            try FileManager.default.copyItem(at: sourceURL, to: destination)
+        // Never overwrite a built-in or existing custom model file; pick a
+        // unique name instead of replacing files by basename.
+        let sourceResolved = sourceURL.standardizedFileURL.resolvingSymlinksInPath()
+        var fileName = baseFileName
+        var attempt = 0
+        while true {
+            let modelCollision = allModels.contains(where: { $0.fileName == fileName })
+            let destination = resolvedFileURL(for: fileName)
+            let destinationResolved = destination?.standardizedFileURL.resolvingSymlinksInPath()
+            let sameAsSource = destinationResolved == sourceResolved
+            let diskCollision: Bool
+            if let destinationResolved {
+                diskCollision = !sameAsSource && FileManager.default.fileExists(atPath: destinationResolved.path)
+            } else {
+                diskCollision = true
+            }
+            if !modelCollision && !diskCollision && destination != nil {
+                break
+            }
+            attempt += 1
+            fileName = attempt == 1
+                ? "\(id)-\(baseFileName)"
+                : "\(id)-\(attempt)-\(baseFileName)"
         }
 
-        if let existing = allModels.first(where: { $0.fileName == fileName }) {
-            return existing
+        guard let destination = resolvedFileURL(for: fileName) else {
+            throw ModelManagerError.invalidURL
+        }
+        let destinationResolved = destination.standardizedFileURL.resolvingSymlinksInPath()
+        if sourceResolved != destinationResolved {
+            if FileManager.default.fileExists(atPath: destination.path) {
+                try FileManager.default.removeItem(at: destination)
+            }
+            try FileManager.default.copyItem(at: sourceURL, to: destination)
         }
 
         let attrs = try? FileManager.default.attributesOfItem(atPath: destination.path)
         let bytes = (attrs?[.size] as? Int64) ?? 0
         let sizeLabel = bytes > 0 ? L10n.tr("model.size.mb", Double(bytes) / (1024 * 1024)) : L10n.tr("model.size.local")
 
-        let displayName = sourceURL.deletingPathExtension().lastPathComponent
+        let rawDisplayName = sourceURL.deletingPathExtension().lastPathComponent
+        let displayName = rawDisplayName.isEmpty ? baseFileName : rawDisplayName
         let preset = ModelPreset(
-            id: "local-\(UUID().uuidString.prefix(8))",
+            id: id,
             name: displayName,
             subtitle: "Локальный файл",
             sizeLabel: sizeLabel,
@@ -547,43 +759,93 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
     }
 
     func delete(_ model: ModelPreset) {
-        let filesToRemove = model.downloadFiles.isEmpty
-            ? [url(for: model)]
-            : model.downloadFiles.map { modelsDirectory.appendingPathComponent($0.fileName) }
+        let filesToRemove: [URL]
+        if model.downloadFiles.isEmpty {
+            if let fileURL = resolvedFileURL(for: model.fileName) {
+                filesToRemove = [fileURL]
+            } else {
+                filesToRemove = []
+            }
+        } else {
+            filesToRemove = model.downloadFiles.compactMap { resolvedFileURL(for: $0.fileName) }
+        }
         for fileURL in filesToRemove {
             try? FileManager.default.removeItem(at: fileURL)
         }
         if model.isCustom {
             stateLock.lock()
             _customModels.removeAll { $0.id == model.id }
-            let snapshot = _customModels
             let shouldResetActive = (_activeModelID == model.id)
             if shouldResetActive {
                 _activeModelID = ModelPreset.builtIn[0].id
             }
-            stateLock.unlock()
-            persistCustomModels(snapshot)
+            persistCustomModelsLocked(_customModels)
             if shouldResetActive {
-                defaults.set(ModelPreset.builtIn[0].id, forKey: Keys.activeModelID)
+                persistActiveModelLocked(_activeModelID)
             }
+            stateLock.unlock()
         }
     }
 
     private func appendCustomModel(_ preset: ModelPreset) {
         stateLock.lock()
         _customModels.append(preset)
-        let snapshot = _customModels
+        persistCustomModelsLocked(_customModels)
         stateLock.unlock()
-        persistCustomModels(snapshot)
     }
 
-    private func persistCustomModels(_ models: [ModelPreset]) {
+    private func persistCustomModelsLocked(_ models: [ModelPreset]) {
         if let data = try? JSONEncoder().encode(models) {
             defaults.set(data, forKey: Keys.customModels)
         }
     }
 
+    private func persistActiveModelLocked(_ modelID: String) {
+        defaults.set(modelID, forKey: Keys.activeModelID)
+    }
+
     // MARK: - URLSessionDownloadDelegate
+
+    private func isCurrentDownloadTask(_ task: URLSessionTask, modelID: String?) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard self.task === task else { return false }
+        return Self.isCurrentDownloadCallback(
+            callbackTaskIdentifier: task.taskIdentifier,
+            callbackModelID: modelID,
+            currentTaskIdentifier: currentTaskID,
+            currentModelID: _downloadingModelID
+        )
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        // Allow redirects only to HTTPS URLs with a valid host; this blocks
+        // downgrades to http and non-web schemes for both built-in and custom
+        // downloads.
+        guard let modelID = task.taskDescription,
+              isCurrentDownloadTask(task, modelID: modelID),
+              let url = request.url,
+              Self.isAllowedRedirectURL(url) else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
+    }
+
+    static func isAllowedRedirectURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "https",
+              let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil else {
+            return false
+        }
+        return true
+    }
 
     func urlSession(
         _ session: URLSession,
@@ -593,7 +855,8 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
         totalBytesExpectedToWrite: Int64
     ) {
         guard totalBytesExpectedToWrite > 0,
-              let modelID = downloadTask.taskDescription else { return }
+              let modelID = downloadTask.taskDescription,
+              isCurrentDownloadTask(downloadTask, modelID: modelID) else { return }
         stateLock.lock()
         let fileCount = max(1, downloadPlan.count)
         let fileIndex = downloadPlanIndex
@@ -608,9 +871,13 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
         downloadTask: URLSessionDownloadTask,
         didFinishDownloadingTo location: URL
     ) {
-        let modelID = downloadTask.taskDescription ?? activeModelID
+        guard let modelID = downloadTask.taskDescription,
+              isCurrentDownloadTask(downloadTask, modelID: modelID) else {
+            // Stale callback from a cancelled/replaced download; ignore it.
+            return
+        }
         guard let target = allModels.first(where: { $0.id == modelID }) else {
-            finishDownload(modelID: modelID, result: .failure(ModelManagerError.invalidURL))
+            failDownload(modelID: modelID, error: ModelManagerError.invalidURL)
             return
         }
 
@@ -624,7 +891,7 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
         let index = downloadPlanIndex
         stateLock.unlock()
         guard index < plan.count else {
-            finishDownload(modelID: modelID, result: .failure(ModelManagerError.invalidURL))
+            failDownload(modelID: modelID, error: ModelManagerError.invalidURL)
             return
         }
         let file = plan[index]
@@ -638,10 +905,21 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
                 minBytes: file.minBytes
             )
             try FileManager.default.createDirectory(at: modelsDirectory, withIntermediateDirectories: true)
-            let destination = modelsDirectory.appendingPathComponent(file.fileName)
+            guard let destination = resolvedFileURL(for: file.fileName) else {
+                throw ModelManagerError.invalidURL
+            }
             if file.isGzip {
+                // Decompress into a temporary file in the models directory,
+                // then move into place so failures never leave a partial model.
+                let tempDestination = destination
+                    .deletingLastPathComponent()
+                    .appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).part")
+                guard Self.isPathInside(tempDestination, root: modelsDirectory) else {
+                    throw ModelManagerError.invalidURL
+                }
+                defer { try? FileManager.default.removeItem(at: tempDestination) }
                 var err = [CChar](repeating: 0, count: 512)
-                let ok = ruspher_gunzip_file(location.path, destination.path, &err, err.count)
+                let ok = ruspher_gunzip_file(location.path, tempDestination.path, &err, err.count)
                 guard ok == 1 else {
                     throw NSError(
                         domain: "Ruspher",
@@ -649,14 +927,24 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
                         userInfo: [NSLocalizedDescriptionKey: String(cString: err)]
                     )
                 }
+                if FileManager.default.fileExists(atPath: destination.path) {
+                    try FileManager.default.removeItem(at: destination)
+                }
+                try FileManager.default.moveItem(at: tempDestination, to: destination)
             } else {
-                try? FileManager.default.removeItem(at: destination)
+                if FileManager.default.fileExists(atPath: destination.path) {
+                    try FileManager.default.removeItem(at: destination)
+                }
                 try FileManager.default.moveItem(at: location, to: destination)
             }
 
             let nextIndex = index + 1
             if nextIndex < plan.count {
                 stateLock.lock()
+                guard _downloadingModelID == modelID else {
+                    stateLock.unlock()
+                    return
+                }
                 downloadPlanIndex = nextIndex
                 let nextFile = downloadPlan.count > nextIndex ? downloadPlan[nextIndex] : nil
                 stateLock.unlock()
@@ -666,7 +954,9 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
                     failDownload(modelID: modelID, error: ModelManagerError.missingRemoteURL)
                 }
             } else {
-                let primaryDestination = modelsDirectory.appendingPathComponent(target.fileName)
+                guard let primaryDestination = resolvedFileURL(for: target.fileName) else {
+                    throw ModelManagerError.invalidURL
+                }
                 finishDownload(modelID: modelID, result: .success(primaryDestination))
             }
         } catch {
@@ -676,17 +966,18 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error else { return }
-        let modelID = task.taskDescription ?? activeModelID
-        let nsError = error as NSError
-        if let resumeData = nsError.userInfo[NSURLSessionDownloadTaskResumeData] as? Data,
-           !resumeData.isEmpty {
-            stateLock.lock()
-            if downloadPlan.count <= 1 {
-                resumeDataByModelID[modelID] = resumeData
-            }
-            stateLock.unlock()
+        guard let modelID = task.taskDescription,
+              isCurrentDownloadTask(task, modelID: modelID) else {
+            // Ignore cancellation/error callbacks belonging to an old task.
+            return
         }
+        let nsError = error as NSError
         stateLock.lock()
+        if let resumeData = nsError.userInfo[NSURLSessionDownloadTaskResumeData] as? Data,
+           !resumeData.isEmpty,
+           downloadPlan.count <= 1 {
+            resumeDataByModelID[modelID] = resumeData
+        }
         downloadPlan = []
         downloadPlanIndex = 0
         stateLock.unlock()
@@ -695,7 +986,12 @@ final class ModelManager: NSObject, URLSessionDownloadDelegate {
 
     private func finishDownload(modelID: String, result: Result<URL, Error>) {
         stateLock.lock()
+        guard _downloadingModelID == modelID else {
+            stateLock.unlock()
+            return
+        }
         task = nil
+        currentTaskID = nil
         _downloadingModelID = nil
         downloadPlan = []
         downloadPlanIndex = 0
