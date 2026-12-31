@@ -58,6 +58,52 @@ struct AppProfile: Codable, Identifiable, Equatable {
     var smartCase: Bool = true
     var stripTrailingPeriod: Bool = false
 
+    init(
+        id: UUID = UUID(),
+        bundleID: String,
+        appName: String,
+        polishLevel: PolishLevel = .off,
+        polishStyle: PolishStyle = .auto,
+        autoSpace: Bool = true,
+        smartCase: Bool = true,
+        stripTrailingPeriod: Bool = false
+    ) {
+        self.id = id
+        self.bundleID = bundleID
+        self.appName = appName
+        self.polishLevel = polishLevel
+        self.polishStyle = polishStyle
+        self.autoSpace = autoSpace
+        self.smartCase = smartCase
+        self.stripTrailingPeriod = stripTrailingPeriod
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case bundleID
+        case appName
+        case polishLevel
+        case polishStyle
+        case autoSpace
+        case smartCase
+        case stripTrailingPeriod
+    }
+
+    /// Tolerant decoding: missing fields or unknown enum values in one profile
+    /// fall back to defaults instead of failing the whole `[AppProfile]` array.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = AppProfile(bundleID: "", appName: "")
+        id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? d.id
+        bundleID = (try? c.decodeIfPresent(String.self, forKey: .bundleID)) ?? d.bundleID
+        appName = (try? c.decodeIfPresent(String.self, forKey: .appName)) ?? d.appName
+        polishLevel = (try? c.decodeIfPresent(PolishLevel.self, forKey: .polishLevel)) ?? d.polishLevel
+        polishStyle = (try? c.decodeIfPresent(PolishStyle.self, forKey: .polishStyle)) ?? d.polishStyle
+        autoSpace = (try? c.decodeIfPresent(Bool.self, forKey: .autoSpace)) ?? d.autoSpace
+        smartCase = (try? c.decodeIfPresent(Bool.self, forKey: .smartCase)) ?? d.smartCase
+        stripTrailingPeriod = (try? c.decodeIfPresent(Bool.self, forKey: .stripTrailingPeriod)) ?? d.stripTrailingPeriod
+    }
+
     static func matching(bundleID: String?, in profiles: [AppProfile]) -> AppProfile? {
         guard let bundleID, !bundleID.isEmpty else { return nil }
         return profiles.first { $0.bundleID == bundleID }
@@ -106,18 +152,24 @@ struct AppProfile: Codable, Identifiable, Equatable {
 
     /// Removes a single trailing period on short single-sentence chat phrases
     /// without touching ellipses (`...`), abbreviations, URLs, or multi-sentence text.
+    /// Preserves leading/trailing whitespace and returns the original text when
+    /// nothing meaningful would remain.
     static func applyTrailingPeriodRule(_ text: String, strip: Bool) -> String {
         guard strip else { return text }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.contains("\n"), !text.contains("\r") else { return text }
+
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard trimmed.hasSuffix("."), !trimmed.hasSuffix("..") else { return text }
-        guard !trimmed.contains("\n") else { return text }
 
         // Keep trailing period on multi-sentence text (another sentence ender inside).
-        let body = trimmed.dropLast()
+        let body = String(trimmed.dropLast())
+        guard !body.isEmpty else { return text }
         let innerSentenceEnders: Set<Character> = [".", "!", "?", "…"]
         if body.contains(where: { innerSentenceEnders.contains($0) }) {
             return text
         }
-        return String(body)
+
+        guard let dotIndex = text.lastIndex(where: { !$0.isWhitespace }) else { return text }
+        return String(text[..<dotIndex]) + text[text.index(after: dotIndex)...]
     }
 }
