@@ -19,22 +19,51 @@ final class GlobalHotkey {
 
     private static let signature: OSType = 0x52535048 // 'RSPH'
 
+    /// Context passed to Carbon as an opaque pointer. It keeps a weak reference
+    /// to the owner so an accidentally delayed callback can never dereference a
+    /// freed `GlobalHotkey` instance.
+    private final class CallbackContext {
+        weak var owner: GlobalHotkey?
+        init(owner: GlobalHotkey) { self.owner = owner }
+    }
+
+    private let stateLock = NSLock()
     private var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]
     private var eventHandler: EventHandlerRef?
+    private var callbackContext: Unmanaged<CallbackContext>?
     private var handlers: [UInt32: () -> Void] = [:]
     private(set) var failedBindings: Set<UInt32> = []
 
     /// Legacy single-hotkey hook mapped to `⌃⌥Space` toggle dictation.
     var onTrigger: (() -> Void)? {
-        get { handlers[Self.toggleDictationID] }
-        set { handlers[Self.toggleDictationID] = newValue }
+        get {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return handlers[Self.toggleDictationID]
+        }
+        set {
+            stateLock.lock()
+            handlers[Self.toggleDictationID] = newValue
+            stateLock.unlock()
+        }
     }
 
     func setHandler(id: UInt32, handler: @escaping () -> Void) {
+        stateLock.lock()
         handlers[id] = handler
+        stateLock.unlock()
+    }
+
+    private func triggerHandler(id: UInt32) {
+        stateLock.lock()
+        let handler = handlers[id]
+        stateLock.unlock()
+        handler?()
     }
 
     func register() {
+        stateLock.lock()
+        defer { stateLock.unlock() }
         ensureHandlerInstalled()
         failedBindings.removeAll()
         register(Binding(
@@ -69,6 +98,7 @@ final class GlobalHotkey {
         ))
     }
 
+    /// Must be called with `stateLock` held.
     private func ensureHandlerInstalled() {
         guard eventHandler == nil else { return }
 
@@ -92,27 +122,35 @@ final class GlobalHotkey {
             guard status == noErr, hotKeyID.signature == GlobalHotkey.signature else {
                 return noErr
             }
-            let monitor = Unmanaged<GlobalHotkey>.fromOpaque(userData).takeUnretainedValue()
+            let context = Unmanaged<CallbackContext>.fromOpaque(userData).takeUnretainedValue()
+            guard let monitor = context.owner else { return noErr }
             let id = hotKeyID.id
-            DispatchQueue.main.async {
-                monitor.handlers[id]?()
+            DispatchQueue.main.async { [weak monitor] in
+                monitor?.triggerHandler(id: id)
             }
             return noErr
         }
 
+        let context = Unmanaged.passRetained(CallbackContext(owner: self))
+        var newHandler: EventHandlerRef?
         let handlerStatus = InstallEventHandler(
             GetApplicationEventTarget(),
             callback,
             1,
             &eventType,
-            Unmanaged.passUnretained(self).toOpaque(),
-            &eventHandler
+            context.toOpaque(),
+            &newHandler
         )
-        if handlerStatus != noErr {
+        if handlerStatus == noErr {
+            eventHandler = newHandler
+            callbackContext = context
+        } else {
+            context.release()
             Log.write("global hotkey handler registration failed: \(handlerStatus)")
         }
     }
 
+    /// Must be called with `stateLock` held.
     private func register(_ binding: Binding) {
         guard hotKeyRefs[binding.id] == nil else { return }
         var ref: EventHotKeyRef?
@@ -135,6 +173,20 @@ final class GlobalHotkey {
     }
 
     func unregister() {
+        if Thread.isMainThread {
+            unregisterOnMain()
+        } else {
+            // Carbon event handlers are invoked on the main thread; removing the
+            // handler and releasing its context on main avoids racing a callback.
+            DispatchQueue.main.sync {
+                self.unregisterOnMain()
+            }
+        }
+    }
+
+    private func unregisterOnMain() {
+        stateLock.lock()
+        defer { stateLock.unlock() }
         for ref in hotKeyRefs.values {
             UnregisterEventHotKey(ref)
         }
@@ -144,5 +196,13 @@ final class GlobalHotkey {
             RemoveEventHandler(eventHandler)
             self.eventHandler = nil
         }
+        if let callbackContext {
+            self.callbackContext = nil
+            callbackContext.release()
+        }
+    }
+
+    deinit {
+        unregister()
     }
 }

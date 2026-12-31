@@ -34,7 +34,8 @@ final class InsertionStrategyCache {
         self.now = now
         self.clipboardTTL = clipboardTTL
         self.axTTL = axTTL
-        self.maxEntries = maxEntries
+        // A negative limit would trap in `sorted.prefix(maxEntries)` on save.
+        self.maxEntries = max(0, maxEntries)
         if let data = defaults.data(forKey: key),
            let decoded = try? JSONDecoder().decode([String: CachedStrategy].self, from: data) {
             self.strategyCache = decoded
@@ -50,7 +51,10 @@ final class InsertionStrategyCache {
         guard let entry = strategyCache[bundleID] else { return nil }
         let ttl = entry.strategy == .clipboard ? clipboardTTL : axTTL
         let current = now()
-        if current.timeIntervalSince(entry.updatedAt) > ttl {
+        let age = current.timeIntervalSince(entry.updatedAt)
+        // A timestamp in the future (clock rollback / manually edited defaults)
+        // must not make the entry eternal or permanently throttle saves.
+        if age < 0 || age > ttl {
             strategyCache.removeValue(forKey: bundleID)
             persistStrategyCacheLocked()
             return nil
@@ -65,9 +69,11 @@ final class InsertionStrategyCache {
         let current = now()
         let existing = strategyCache[bundleID]
         if existing?.strategy == strategy,
-           let updatedAt = existing?.updatedAt,
-           current.timeIntervalSince(updatedAt) < 3600 {
-            return
+           let updatedAt = existing?.updatedAt {
+            let age = current.timeIntervalSince(updatedAt)
+            if age >= 0, age < 3600 {
+                return
+            }
         }
         strategyCache[bundleID] = CachedStrategy(strategy: strategy, updatedAt: current)
         if strategyCache.count > maxEntries {

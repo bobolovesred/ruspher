@@ -67,14 +67,16 @@ final class HotkeyMonitor {
     var onChordInterrupt: (() -> Void)?
     /// Returns true if an active dictation was cancelled (so Esc should be consumed).
     var onCancel: (() -> Bool)?
+    /// Optional feedback used on the second tap of a double-tap: returns whether
+    /// the press callback actually started a recording. Returning `false` prevents
+    /// engaging a hands-free lock without a recording (e.g. while the coordinator
+    /// is still busy transcribing the first tap). `nil` preserves legacy behaviour.
+    var didStartRecording: (() -> Bool)?
 
     var triggerKey: TriggerKey = .rightOption {
         didSet {
             guard triggerKey != oldValue else { return }
-            isDown = false
-            lastPressAt = nil
-            lastQuickTapAt = nil
-            resetLock()
+            finishActiveSessionForReset()
         }
     }
 
@@ -90,11 +92,18 @@ final class HotkeyMonitor {
     private var ignoreNextRelease = false
     private var lastPressAt: Date?
     private var lastQuickTapAt: Date?
+    /// Set while invoking `onRelease`. `resetLock()` is called from the
+    /// coordinator's `endDictation()` during that callback; it must not erase the
+    /// quick-tap timestamp that enables double-tap hands-free locking.
+    private var isInReleaseCallback = false
 
     private let escapeKeyCode: UInt16 = 53
     private let leftShiftKeyCode: UInt16 = 56
     private let rightShiftKeyCode: UInt16 = 60
-    private let maxQuickTapDuration: TimeInterval = 0.32
+    // Must match DictationCoordinator's short-tap threshold (`duration > 0.25`),
+    // otherwise a 0.26–0.32s tap is remembered as a quick tap by the monitor but
+    // dropped as too short by the coordinator.
+    private let maxQuickTapDuration: TimeInterval = 0.25
     private let doubleTapWindow: TimeInterval = 0.40
     private let chordInterruptWindow: TimeInterval = 0.60
 
@@ -113,6 +122,10 @@ final class HotkeyMonitor {
     }
 
     func start() {
+        // Idempotent: calling start() twice must not install duplicate monitors.
+        guard globalFlags == nil, localFlags == nil, globalKeys == nil, localKeys == nil, escapeEventTap == nil else {
+            return
+        }
         globalFlags = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             self?.handleFlags(event)
         }
@@ -192,6 +205,10 @@ final class HotkeyMonitor {
     }
 
     func stop() {
+        stop(notifyActive: true)
+    }
+
+    private func stop(notifyActive: Bool) {
         removeEscapeEventTap()
         if let globalFlags { NSEvent.removeMonitor(globalFlags) }
         if let localFlags { NSEvent.removeMonitor(localFlags) }
@@ -201,20 +218,51 @@ final class HotkeyMonitor {
         localFlags = nil
         globalKeys = nil
         localKeys = nil
-        isDown = false
-        lastQuickTapAt = nil
-        lastPressAt = nil
-        resetLock()
+
+        let wasActive = isDown || isLocked
+        resetStateFields()
+        guard notifyActive, wasActive else { return }
+        // Finishing a recording that is still running when monitoring stops
+        // (e.g. PermissionsCoordinator restart after granting Accessibility).
+        if onCancel?() != true {
+            onRelease?()
+        }
     }
 
     deinit {
-        stop()
+        stop(notifyActive: false)
     }
 
     func resetLock() {
         isLocked = false
-        if !isDown {
-            ignoreNextRelease = false
+        if isInReleaseCallback {
+            if !isDown {
+                ignoreNextRelease = false
+            }
+            return
+        }
+        lastPressAt = nil
+        lastQuickTapAt = nil
+        // If the trigger is still held when the recording is cancelled/reset,
+        // suppress its eventual release so it cannot start a new quick-tap window.
+        ignoreNextRelease = isDown
+    }
+
+    private func resetStateFields() {
+        isDown = false
+        isLocked = false
+        ignoreNextRelease = false
+        lastPressAt = nil
+        lastQuickTapAt = nil
+        isInReleaseCallback = false
+    }
+
+    private func finishActiveSessionForReset() {
+        let wasActive = isDown || isLocked
+        resetStateFields()
+        guard wasActive else { return }
+        if onCancel?() != true {
+            onRelease?()
         }
     }
 
@@ -273,8 +321,8 @@ final class HotkeyMonitor {
             }
 
             if let lastTap = lastQuickTapAt, now.timeIntervalSince(lastTap) <= doubleTapWindow {
-                // Second tap within window engages hands-free lock.
-                isLocked = true
+                // Second tap within window engages hands-free lock, unless the
+                // coordinator reports that no recording actually started.
                 lastQuickTapAt = nil
                 lastPressAt = nil
                 if translateHeld, let onTranslatePress {
@@ -282,6 +330,11 @@ final class HotkeyMonitor {
                 } else {
                     onPress?()
                 }
+                if let didStartRecording, !didStartRecording() {
+                    ignoreNextRelease = true
+                    return
+                }
+                isLocked = true
                 onHandsFreeLock?()
                 return
             }
@@ -311,7 +364,9 @@ final class HotkeyMonitor {
                 lastQuickTapAt = nil
             }
             lastPressAt = nil
+            isInReleaseCallback = true
             onRelease?()
+            isInReleaseCallback = false
         }
     }
 }
