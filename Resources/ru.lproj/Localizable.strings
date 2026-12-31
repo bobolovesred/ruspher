@@ -114,6 +114,7 @@
 "settings.section.general" = "Основное";
 "settings.section.stats" = "Статистика";
 "settings.section.models" = "Модели";
+"settings.section.llm" = "LLM";
 "settings.section.translator" = "Переводчик";
 "settings.section.dictionary" = "Словарь";
 "settings.section.history" = "История";
@@ -232,11 +233,24 @@
 "translator.apple.requesting" = "Запрашиваю загрузку пакета %@…";
 "translator.apple.pack_ready" = "Пакет %@ готов.";
 "translator.apple.pack_failed" = "Не удалось скачать: %@";
-"translator.ollama.footer" = "Подходит для TranslateGemma, Gemma 4, Tencent Hy-MT2 (через Ollama, LM Studio или llama-server). Аудио никуда не отправляется — переводится только текст.";
-"translator.ollama.model" = "Модель";
-"translator.ollama.presets" = "Пресеты:";
-"translator.ollama.api_key_placeholder" = "Необязательно (для локального сервера оставьте пустым)";
-"translator.ollama.insecure_http_warning" = "API-ключ передаётся по незашифрованному HTTP на удалённый сервер. Лучше использовать HTTPS.";
+"llm.title" = "LLM";
+"llm.subtitle" = "OpenAI-совместимый сервер (Ollama / LM Studio / OpenRouter) для умной очистки, режима команды и перевода.";
+"llm.server.title" = "Сервер";
+"llm.footer" = "Используется для умной очистки текста, режима команды (⌥/) и перевода через Ollama/OpenRouter. Подходят TranslateGemma, Gemma 4, Tencent Hy-MT2, а также любые модели OpenRouter. Аудио никуда не отправляется — отправляется только текст.";
+"llm.model" = "Модель";
+"llm.presets" = "Пресеты:";
+"llm.api_key_placeholder" = "Необязательно (для локального сервера оставьте пустым)";
+"llm.insecure_http_warning" = "API-ключ передаётся по незашифрованному HTTP на удалённый сервер. Лучше использовать HTTPS.";
+"llm.translator.title" = "LLM-сервер";
+"llm.translator.footer" = "Endpoint, модель и API-ключ для перевода через Ollama задаются в разделе LLM.";
+"llm.open_settings" = "Открыть раздел LLM";
+"llm.models.title" = "Модели сервера";
+"llm.models.footer" = "Список загружается автоматически с /models. Ключ OpenRouter (sk-or-…) сам переключает endpoint на OpenRouter.";
+"llm.models.search_placeholder" = "Поиск модели по названию или ID…";
+"llm.models.refresh" = "Обновить";
+"llm.models.empty" = "Модели не найдены";
+"llm.models.count" = "Показано моделей: %d";
+"llm.models.error" = "Не удалось загрузить список: %@";
 "translator.test.title" = "Проверка перевода";
 "translator.test.placeholder" = "Введите тестовую фразу…";
 "translator.test.default_input" = "Привет, можешь посмотреть этот пул-реквест и сказать, всё ли ок?";
@@ -330,11 +344,11 @@
 "overlay.command_edit" = "Правка текста";
 "overlay.command_ask" = "Запрос в LLM";
 "overlay.command_running" = "Думаю…";
-"overlay.command_error" = "Ошибка команды — проверь LLM в Переводчике";
+"overlay.command_error" = "Ошибка команды — проверь настройки LLM";
 
 /* Smart Polish & Per-App Profiles */
 "polish.title" = "Умная очистка текста (LLM)";
-"polish.footer" = "Использует OpenAI-compatible сервер из Переводчика (Ollama / LM Studio): убирает слова-паразиты и самоисправления. При ошибке вставляет исходный текст.";
+"polish.footer" = "Использует LLM из раздела «LLM» (Ollama / LM Studio): убирает слова-паразиты и самоисправления. При ошибке вставляет исходный текст.";
 "polish.level.label" = "Очистка";
 "polish.level.off" = "Выкл";
 "polish.level.light" = "Лёгкая";

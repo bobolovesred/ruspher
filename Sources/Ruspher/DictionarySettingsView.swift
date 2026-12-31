@@ -9,15 +9,16 @@ extension SettingsRootView {
                 header(title: L10n.tr("dict.title"), subtitle: L10n.tr("dict.subtitle"))
                 Spacer()
                 HStack(spacing: 8) {
-                    Button(L10n.tr("dict.import")) {
+                    RSSecondaryButton(title: L10n.tr("dict.import"), compact: true) {
                         importDictionary()
                     }
-                    .controlSize(.small)
-                    Button(L10n.tr("dict.export")) {
+                    RSSecondaryButton(
+                        title: L10n.tr("dict.export"),
+                        isEnabled: !state.replacements.isEmpty,
+                        compact: true
+                    ) {
                         exportDictionary()
                     }
-                    .controlSize(.small)
-                    .disabled(state.replacements.isEmpty)
                 }
             }
 
@@ -62,7 +63,7 @@ extension SettingsRootView {
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "plus.circle.fill")
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(palette.primaryBg)
                             Text(L10n.tr("dict.add_rule"))
                                 .font(.system(size: 13, weight: .medium))
                         }

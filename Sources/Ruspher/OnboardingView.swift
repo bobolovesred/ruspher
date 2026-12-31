@@ -3,10 +3,13 @@ import AppKit
 
 struct OnboardingView: View {
     @ObservedObject var state: AppState
+    @Environment(\.colorScheme) private var colorScheme
 
     var onDownload: () -> Void
     var onCheckPermissions: () -> Void
     var onFinish: () -> Void
+
+    private var palette: RSPalette { RSPalette(colorScheme: colorScheme) }
 
     private var canFinish: Bool {
         state.modelReady && state.axTrusted
@@ -14,12 +17,12 @@ struct OnboardingView: View {
 
     var body: some View {
         ZStack {
-            Color(nsColor: .windowBackgroundColor)
+            RSAmbientBackground()
 
             // Subtle atmospheric aura behind the hero orb, works in both Light and Dark mode
             RadialGradient(
                 colors: [
-                    Color(red: 0.58, green: 0.45, blue: 1.0).opacity(0.15),
+                    Color(red: 0.58, green: 0.45, blue: 1.0).opacity(palette.isDark ? 0.18 : 0.15),
                     Color(red: 0.30, green: 0.66, blue: 1.0).opacity(0.06),
                     .clear
                 ],
@@ -35,39 +38,37 @@ struct OnboardingView: View {
                 if let error = state.lastError {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(palette.warningInk)
                         Text(error)
                             .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.ink.opacity(0.86))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                     .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Color.orange.opacity(0.08))
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(palette.warningBg)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(palette.border, lineWidth: 1)
                     )
                 }
 
                 Spacer(minLength: 0)
 
                 HStack {
-                    Button(L10n.tr("onboarding.later")) { onFinish() }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
+                    RSSecondaryButton(title: L10n.tr("onboarding.later"), compact: true) { onFinish() }
 
                     Spacer()
 
-                    Button {
-                        onFinish()
-                    } label: {
-                        Text(L10n.tr("onboarding.start"))
-                            .frame(minWidth: 132)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .disabled(!canFinish)
+                    RSPrimaryButton(
+                        title: L10n.tr("onboarding.start"),
+                        isEnabled: canFinish,
+                        minWidth: 132
+                    ) { onFinish() }
                 }
             }
             .padding(.horizontal, 36)
@@ -75,6 +76,7 @@ struct OnboardingView: View {
             .padding(.bottom, 28)
         }
         .frame(width: 620, height: 560)
+        .tint(palette.primaryBg)
     }
 
     private var heroHeader: some View {
@@ -124,71 +126,66 @@ struct OnboardingView: View {
             VStack(spacing: 5) {
                 Text("Ruspher")
                     .font(.system(size: 28, weight: .bold))
+                    .foregroundStyle(palette.ink)
                 Text(L10n.tr("onboarding.subtitle", state.activeModel.name))
                     .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.muted)
             }
         }
     }
 
     private var stepsCard: some View {
-        VStack(spacing: 0) {
-            stepRow(
-                icon: "keyboard",
-                iconColor: Color(red: 0.58, green: 0.45, blue: 1.0),
-                title: L10n.tr("onboarding.step1.title"),
-                subtitle: L10n.tr("onboarding.step1.subtitle", state.triggerKey.shortLabel),
-                trailing: AnyView(
-                    HStack(spacing: 4) {
-                        KeyCap(state.triggerKey.shortLabel)
-                    }
-                )
-            )
-
-            Divider().padding(.leading, 56)
-
-            stepRow(
-                icon: "hand.raised.fill",
-                iconColor: state.axTrusted ? .green : .orange,
-                title: L10n.tr("onboarding.step2.title"),
-                subtitle: state.axTrusted
-                    ? L10n.tr("onboarding.step2.granted")
-                    : L10n.tr("onboarding.step2.missing"),
-                trailing: AnyView(
-                    Group {
-                        if state.axTrusted {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 19))
-                                .foregroundStyle(.green)
-                        } else {
-                            Button(L10n.tr("onboarding.step2.allow")) { onCheckPermissions() }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
+        RSCard(padding: 0) {
+            VStack(spacing: 0) {
+                stepRow(
+                    icon: "keyboard",
+                    iconColor: Color(red: 0.58, green: 0.45, blue: 1.0),
+                    title: L10n.tr("onboarding.step1.title"),
+                    subtitle: L10n.tr("onboarding.step1.subtitle", state.triggerKey.shortLabel),
+                    trailing: AnyView(
+                        HStack(spacing: 4) {
+                            KeyCap(state.triggerKey.shortLabel)
                         }
-                    }
+                    )
                 )
-            )
 
-            Divider().padding(.leading, 56)
+                Rectangle().fill(palette.border).frame(height: 1).padding(.leading, 56)
 
-            stepRow(
-                icon: "cpu",
-                iconColor: state.modelReady ? .green : Color(red: 0.32, green: 0.72, blue: 1.0),
-                title: L10n.tr("onboarding.step3.title", state.activeModel.name),
-                subtitle: state.modelReady
-                    ? L10n.tr("onboarding.step3.ready")
-                    : L10n.tr("onboarding.step3.missing", state.activeModel.localizedSizeLabel),
-                trailing: AnyView(modelControl)
-            )
+                stepRow(
+                    icon: "hand.raised.fill",
+                    iconColor: state.axTrusted ? .green : .orange,
+                    title: L10n.tr("onboarding.step2.title"),
+                    subtitle: state.axTrusted
+                        ? L10n.tr("onboarding.step2.granted")
+                        : L10n.tr("onboarding.step2.missing"),
+                    trailing: AnyView(
+                        Group {
+                            if state.axTrusted {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 19))
+                                    .foregroundStyle(.green)
+                            } else {
+                                RSPrimaryButton(title: L10n.tr("onboarding.step2.allow"), compact: true) {
+                                    onCheckPermissions()
+                                }
+                            }
+                        }
+                    )
+                )
+
+                Rectangle().fill(palette.border).frame(height: 1).padding(.leading, 56)
+
+                stepRow(
+                    icon: "cpu",
+                    iconColor: state.modelReady ? .green : Color(red: 0.32, green: 0.72, blue: 1.0),
+                    title: L10n.tr("onboarding.step3.title", state.activeModel.name),
+                    subtitle: state.modelReady
+                        ? L10n.tr("onboarding.step3.ready")
+                        : L10n.tr("onboarding.step3.missing", state.activeModel.localizedSizeLabel),
+                    trailing: AnyView(modelControl)
+                )
+            }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.65))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-        )
     }
 
     private func stepRow(
@@ -211,9 +208,10 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(palette.ink)
                 Text(subtitle)
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -247,10 +245,11 @@ struct OnboardingView: View {
                 .font(.system(size: 19))
                 .foregroundStyle(.green)
         } else {
-            Button(L10n.tr("common.download")) { onDownload() }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .disabled(state.modelDownloading)
+            RSPrimaryButton(
+                title: L10n.tr("common.download"),
+                isEnabled: !state.modelDownloading,
+                compact: true
+            ) { onDownload() }
         }
     }
 }

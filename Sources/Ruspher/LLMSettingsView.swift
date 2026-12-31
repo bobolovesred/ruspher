@@ -1,0 +1,319 @@
+import SwiftUI
+import AppKit
+
+private struct LLMModel: Decodable, Identifiable, Equatable {
+    let id: String
+    let name: String?
+}
+
+private struct LLMModelListResponse: Decodable {
+    let data: [LLMModel]
+}
+
+struct LLMSettingsView: View {
+    @ObservedObject var state: AppState
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var availableModels: [LLMModel] = []
+    @State private var modelSearch = ""
+    @State private var isLoadingModels = false
+    @State private var modelListError: String?
+    @State private var reloadToken = 0
+
+    private var isOpenRouter: Bool {
+        state.translatorEndpoint.lowercased().contains("openrouter.ai")
+    }
+
+    private var modelPresets: [String] {
+        isOpenRouter ? TranslatorSettings.openRouterModelPresets : TranslatorSettings.modelPresets
+    }
+
+    private var filteredModels: [LLMModel] {
+        let query = modelSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return availableModels }
+        return availableModels.filter { model in
+            model.id.lowercased().contains(query)
+                || (model.name?.lowercased().contains(query) ?? false)
+        }
+    }
+
+    private var modelsURL: URL? {
+        let raw = state.translatorEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let range = raw.range(of: "/chat/completions", options: [.backwards, .caseInsensitive]) {
+            return URL(string: String(raw[..<range.lowerBound]) + "/models")
+        }
+        guard !raw.isEmpty else { return nil }
+        return URL(string: raw.hasSuffix("/") ? raw + "models" : raw + "/models")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(L10n.tr("llm.title"))
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(RSPalette(colorScheme: colorScheme).ink)
+                Text(L10n.tr("llm.subtitle"))
+                    .font(.system(size: 13))
+                    .foregroundStyle(RSPalette(colorScheme: colorScheme).muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            SettingsSectionGroup(
+                title: L10n.tr("llm.server.title"),
+                footer: L10n.tr("llm.footer")
+            ) {
+                VStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            Text("Endpoint")
+                                .font(.system(size: 13))
+                                .frame(width: 72, alignment: .leading)
+                            TextField(TranslatorSettings.defaultEndpoint, text: $state.translatorEndpoint)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12, design: .monospaced))
+                        }
+
+                        HStack(spacing: 6) {
+                            Text(L10n.tr("llm.presets"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                            Button("Ollama") {
+                                state.translatorEndpoint = TranslatorSettings.defaultEndpoint
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            Button("OpenRouter") {
+                                state.translatorEndpoint = TranslatorSettings.openRouterEndpoint
+                                if !state.translatorModel.contains("/") {
+                                    state.translatorModel = TranslatorSettings.openRouterDefaultModel
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                        .padding(.leading, 82)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+
+                    Divider().padding(.leading, 14)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            Text(L10n.tr("llm.model"))
+                                .font(.system(size: 13))
+                                .frame(width: 72, alignment: .leading)
+                            TextField(TranslatorSettings.defaultModel, text: $state.translatorModel)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12, design: .monospaced))
+                        }
+
+                        HStack(spacing: 6) {
+                            Text(L10n.tr("llm.presets"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                            ForEach(modelPresets, id: \.self) { preset in
+                                Button(preset) {
+                                    state.translatorModel = preset
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                        }
+                        .padding(.leading, 82)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+
+                    Divider().padding(.leading, 14)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 10) {
+                            Text("API key")
+                                .font(.system(size: 13))
+                                .frame(width: 72, alignment: .leading)
+                            SecureField(L10n.tr("llm.api_key_placeholder"), text: $state.translatorAPIKey)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12))
+                        }
+                        if TranslatorService.isInsecureRemoteEndpoint(
+                            endpoint: state.translatorEndpoint,
+                            apiKey: state.translatorAPIKey
+                        ) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.orange)
+                                Text(L10n.tr("llm.insecure_http_warning"))
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.orange)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.leading, 82)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+            }
+
+            SettingsSectionGroup(
+                title: L10n.tr("llm.models.title"),
+                footer: L10n.tr("llm.models.footer")
+            ) {
+                VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 12))
+                            .foregroundStyle(RSPalette(colorScheme: colorScheme).muted)
+                        TextField(L10n.tr("llm.models.search_placeholder"), text: $modelSearch)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12.5))
+                        if isLoadingModels {
+                            ProgressView()
+                                .controlSize(.mini)
+                        }
+                        RSSecondaryButton(
+                            title: L10n.tr("llm.models.refresh"),
+                            isEnabled: !isLoadingModels,
+                            compact: true
+                        ) {
+                            reloadToken += 1
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+
+                    Divider().padding(.leading, 14)
+
+                    if let modelListError {
+                        Text(modelListError)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                    } else if availableModels.isEmpty && isLoadingModels {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text(L10n.tr("llm.models.search_placeholder"))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                    } else if filteredModels.isEmpty {
+                        Text(L10n.tr("llm.models.empty"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                    } else {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(filteredModels.enumerated()), id: \.element.id) { index, model in
+                                    let selected = state.translatorModel == model.id
+                                    Button {
+                                        state.translatorModel = model.id
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(model.id)
+                                                    .font(.system(size: 12, design: .monospaced))
+                                                    .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                                                if let name = model.name, !name.isEmpty, name != model.id {
+                                                    Text(name)
+                                                        .font(.system(size: 10.5))
+                                                        .foregroundStyle(.secondary)
+                                                        .lineLimit(1)
+                                                }
+                                            }
+                                            Spacer(minLength: 8)
+                                            if selected {
+                                                Image(systemName: "checkmark")
+                                                    .font(.system(size: 11, weight: .semibold))
+                                                    .foregroundStyle(Color.accentColor)
+                                            }
+                                        }
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 6)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if index < filteredModels.count - 1 {
+                                        Divider().padding(.leading, 14)
+                                    }
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 220)
+
+                        Divider().padding(.leading, 14)
+
+                        Text(L10n.tr("llm.models.count", filteredModels.count))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                    }
+                }
+            }
+        }
+        .task(id: "\(state.translatorEndpoint)|\(state.translatorAPIKey)|\(reloadToken)") {
+            // Debounce typing/pasting keys so we don't hammer the provider with requests.
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else { return }
+            await fetchModels()
+        }
+        .onChange(of: state.translatorAPIKey) { _, newKey in
+            let key = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if key.hasPrefix("sk-or-"), !isOpenRouter {
+                state.translatorEndpoint = TranslatorSettings.openRouterEndpoint
+                if !state.translatorModel.contains("/") {
+                    state.translatorModel = TranslatorSettings.openRouterDefaultModel
+                }
+            }
+        }
+    }
+
+    private func fetchModels() async {
+        guard let url = modelsURL else {
+            availableModels = []
+            modelListError = L10n.tr("llm.models.error", "invalid endpoint")
+            return
+        }
+
+        isLoadingModels = true
+        modelListError = nil
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 15
+        let key = state.translatorAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !key.isEmpty {
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw NSError(domain: "Ruspher", code: 1, userInfo: [NSLocalizedDescriptionKey: "invalid response"])
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                throw NSError(domain: "Ruspher", code: Int(http.statusCode), userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])
+            }
+            let decoded = try JSONDecoder().decode(LLMModelListResponse.self, from: data)
+            availableModels = decoded.data
+            isLoadingModels = false
+        } catch {
+            if Task.isCancelled { return }
+            availableModels = []
+            modelListError = L10n.tr("llm.models.error", error.localizedDescription)
+            isLoadingModels = false
+        }
+    }
+}

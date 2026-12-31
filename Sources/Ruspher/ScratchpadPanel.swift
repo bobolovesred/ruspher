@@ -160,44 +160,65 @@ private struct ScratchpadView: View {
     var onCopy: () -> Void
     var onInsert: () -> Void
     var onClear: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var palette: RSPalette { RSPalette(colorScheme: colorScheme) }
+    private var hasText: Bool {
+        !model.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            TextEditor(text: $model.text)
-                .font(.system(size: 13))
-                .scrollContentBackground(.hidden)
+        ZStack {
+            RSAmbientBackground()
+
+            VStack(spacing: 0) {
+                TextEditor(text: $model.text)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(palette.ink)
+                    .scrollContentBackground(.hidden)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 34)
+                    .padding(.bottom, 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                Rectangle()
+                    .fill(palette.border)
+                    .frame(height: 1)
+
+                HStack(spacing: 8) {
+                    Text(L10n.tr("scratchpad.stats", model.wordCount, model.text.count))
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.muted)
+                        .monospacedDigit()
+
+                    Spacer()
+
+                    RSSecondaryButton(
+                        title: L10n.tr("scratchpad.clear"),
+                        isEnabled: !model.text.isEmpty,
+                        compact: true,
+                        action: onClear
+                    )
+
+                    RSSecondaryButton(
+                        title: L10n.tr("scratchpad.copy"),
+                        isEnabled: hasText,
+                        compact: true,
+                        action: onCopy
+                    )
+
+                    RSPrimaryButton(
+                        title: L10n.tr("scratchpad.insert"),
+                        isEnabled: hasText,
+                        compact: true,
+                        action: onInsert
+                    )
+                }
                 .padding(.horizontal, 12)
-                .padding(.top, 28)
-                .padding(.bottom, 8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            Divider()
-
-            HStack(spacing: 8) {
-                Text(L10n.tr("scratchpad.stats", model.wordCount, model.text.count))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-
-                Spacer()
-
-                Button(L10n.tr("scratchpad.clear"), action: onClear)
-                    .controlSize(.small)
-                    .disabled(model.text.isEmpty)
-
-                Button(L10n.tr("scratchpad.copy"), action: onCopy)
-                    .controlSize(.small)
-                    .disabled(model.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                Button(L10n.tr("scratchpad.insert"), action: onInsert)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(model.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .padding(.vertical, 10)
+                .background(palette.sidebarBg.opacity(palette.isDark ? 0.72 : 0.88))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(.thinMaterial)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .tint(palette.primaryBg)
     }
 }

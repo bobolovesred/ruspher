@@ -52,7 +52,7 @@ Built-in macOS dictation struggles with Russian and technical vocabulary, while 
 - **Smart text cleanup.** Auto-spacing, context-aware casing (protecting capitalized terms from your dictionary), custom replacements (supports `\n` and `\t`), and voice commands (`новая строка`, `новый абзац`).
 - **Multiple models.** Switch on the fly from the menu bar or settings without restarting, or add custom `.gguf` / `.bin` models via HTTPS URL or local file import with `GGUF` header verification and optional `SHA-256` checking.
 - **Flexible controls.** Hold-to-talk on a configurable modifier key, double-tap hands-free mode with a live timer, global `⌃⌥Space` toggle, and `CGEventTap`-backed `Esc` cancellation (consumes `Esc` without forwarding it to the target app).
-- **Translator mode (`Right ⌥ + ⇧` / `⌃⌥T`).** Speak in one language and get the translation pasted right at your cursor (`RU → EN`, `EN → RU`, `DE`, `ES`, `FR`, `ZH`, `JA`). Uses on-device **Apple Translation** (macOS 26+, zero extra app size, automatic retry on cold-start glitches) or any **Ollama / OpenAI-compatible** endpoint (`TranslateGemma`, `Gemma 4`, `Hy-MT2`; API key stored in macOS Keychain). History keeps both the translation and the original text.
+- **Translator mode (`Right ⌥ + ⇧` / `⌃⌥T`).** Speak in one language and get the translation pasted right at your cursor (`RU → EN`, `EN → RU`, `DE`, `ES`, `FR`, `ZH`, `JA`). Uses on-device **Apple Translation** (macOS 26+, zero extra app size, automatic retry on cold-start glitches) or any **Ollama / OpenAI-compatible** endpoint (`TranslateGemma`, `Gemma 4`, `Hy-MT2`, OpenRouter; API key stored locally in a private `0600` file). History keeps both the translation and the original text.
 - **Quick history & repeat paste.** Searchable local history, a Spotlight-style quick picker (`⌃⌥H`), instant repeat-paste of the last dictation (`⌃⌥V`), usage stats, quiet update checks, and a bilingual UI (`English` / `Русский`, switchable live in settings).
 - **Comfortable recording.** Optional system audio ducking (respects manual volume changes), microphone picker, and a silent-mic warning.
 - **Native Metal orb.** A compact voice-reactive sphere near the text caret whose accent color adapts to the active model — no WebKit or JavaScript.
@@ -102,6 +102,8 @@ On first launch, grant **Microphone** and **Accessibility** permissions (require
 | Toggle translation | `⌃⌥T` |
 | Paste last dictation | `⌃⌥V` |
 | Quick history HUD | `⌃⌥H` |
+| LLM command mode | `⌥/` |
+| Scratchpad | `⌃⌥N` |
 | Cancel recording | `Esc` |
 
 The trigger key can be changed in **Settings → General**: Right/Left `⌥`, Right `⌘`, `Fn`, Right `⇧`, or Left `⌃`.
@@ -118,8 +120,8 @@ AVAudioEngine (selected mic, hardware rate)
 
 - **`OverlayPanel` / `CrystalRenderer`** — transparent `NSPanel` anchored to the caret with a 3-pass Metal shader (`field` → `dust` → `composite`).
 - **`HotkeyMonitor` / `GlobalHotkey`** — global modifier monitor (hold + double-tap hands-free), `CGEventTap` `Esc` cancel (with `NSEvent` fallback), and Carbon global hotkeys (`⌃⌥Space`, `⌃⌥V`, `⌃⌥H`, `⌃⌥T`).
-- **`TranslatorService`** — offline Apple Translation (macOS 26+, transient retry) or OpenAI-compatible endpoint (Ollama / LM Studio / `llama-server`).
-- **`KeychainStore`** — stores the translator API key in macOS Keychain with automatic migration from `UserDefaults`.
+- **`TranslatorService`** — offline Apple Translation (macOS 26+, transient retry) or OpenAI-compatible endpoint (Ollama / LM Studio / OpenRouter / `llama-server`).
+- **`KeychainStore` / `FileSecretStore`** — stores the translator API key in a private `0600` file in Application Support with automatic migration from macOS Keychain and `UserDefaults`.
 - **`QuickHistoryPanel`** — lightweight floating picker for the last 12 dictations (`↑`/`↓`, `⏎` to insert, `⌘C` to copy, `Esc` to close).
 - **`AudioDucker`** — background CoreAudio volume ducking during dictation with safe restore on exit.
 - **`ModelCoordinator` / `ModelManager`** — model lifecycle, downloading, `GGUF` / `SHA-256` verification, and local import.

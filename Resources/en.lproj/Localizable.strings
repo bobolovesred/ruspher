@@ -114,6 +114,7 @@
 "settings.section.general" = "General";
 "settings.section.stats" = "Statistics";
 "settings.section.models" = "Models";
+"settings.section.llm" = "LLM";
 "settings.section.translator" = "Translator";
 "settings.section.dictionary" = "Dictionary";
 "settings.section.history" = "History";
@@ -232,11 +233,24 @@
 "translator.apple.requesting" = "Requesting download for %@…";
 "translator.apple.pack_ready" = "Pack %@ is ready.";
 "translator.apple.pack_failed" = "Download failed: %@";
-"translator.ollama.footer" = "Works with TranslateGemma, Gemma 4, Tencent Hy-MT2 (via Ollama, LM Studio, or llama-server). Audio never leaves your Mac — only text is translated.";
-"translator.ollama.model" = "Model";
-"translator.ollama.presets" = "Presets:";
-"translator.ollama.api_key_placeholder" = "Optional (leave empty for local servers)";
-"translator.ollama.insecure_http_warning" = "API key is sent over unencrypted HTTP to a remote host. Prefer HTTPS.";
+"llm.title" = "LLM";
+"llm.subtitle" = "OpenAI-compatible server (Ollama / LM Studio / OpenRouter) for text polish, command mode, and translation.";
+"llm.server.title" = "Server";
+"llm.footer" = "Used for text polish, command mode (⌥/), and translation via Ollama/OpenRouter. Works with TranslateGemma, Gemma 4, Tencent Hy-MT2, and any OpenRouter model. Audio never leaves your Mac — only text is sent.";
+"llm.model" = "Model";
+"llm.presets" = "Presets:";
+"llm.api_key_placeholder" = "Optional (leave empty for local servers)";
+"llm.insecure_http_warning" = "API key is sent over unencrypted HTTP to a remote host. Prefer HTTPS.";
+"llm.translator.title" = "LLM server";
+"llm.translator.footer" = "Endpoint, model, and API key for Ollama translation are configured in the LLM section.";
+"llm.open_settings" = "Open LLM section";
+"llm.models.title" = "Server models";
+"llm.models.footer" = "The list loads automatically from /models. An OpenRouter key (sk-or-…) switches the endpoint to OpenRouter automatically.";
+"llm.models.search_placeholder" = "Search models by name or ID…";
+"llm.models.refresh" = "Refresh";
+"llm.models.empty" = "No models found";
+"llm.models.count" = "Showing %d models";
+"llm.models.error" = "Failed to load models: %@";
 "translator.test.title" = "Test translation";
 "translator.test.placeholder" = "Enter a test phrase…";
 "translator.test.default_input" = "Привет, можешь посмотреть этот пул-реквест и сказать, всё ли ок?";
@@ -330,11 +344,11 @@
 "overlay.command_edit" = "Edit selection";
 "overlay.command_ask" = "Ask LLM";
 "overlay.command_running" = "Thinking…";
-"overlay.command_error" = "Command failed — check LLM endpoint in Translator";
+"overlay.command_error" = "Command failed — check LLM settings";
 
 /* Smart Polish & Per-App Profiles */
 "polish.title" = "Smart Polish (LLM)";
-"polish.footer" = "Uses the OpenAI-compatible endpoint from Translator (Ollama / LM Studio) to strip filler words and resolve self-corrections. Falls back to raw text on error.";
+"polish.footer" = "Uses the LLM configured in Settings → LLM (Ollama / LM Studio) to strip filler words and resolve self-corrections. Falls back to raw text on error.";
 "polish.level.label" = "Cleanup";
 "polish.level.off" = "Off";
 "polish.level.light" = "Light";

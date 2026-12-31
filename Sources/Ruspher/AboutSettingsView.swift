@@ -28,14 +28,14 @@ extension SettingsRootView {
                                 .font(.system(size: 18, weight: .bold))
                             Text("v\(appVersion)")
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(Color.primary.opacity(0.07)))
+                                .foregroundStyle(palette.muted)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(palette.surfaceMuted))
                         }
                         Text(L10n.tr("about.description"))
                             .font(.system(size: 12.5))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -67,20 +67,19 @@ extension SettingsRootView {
                     HStack(spacing: 12) {
                         Image(systemName: "arrow.down.circle.fill")
                             .font(.system(size: 20))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(palette.primaryBg)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(L10n.tr("about.update.title", update.version))
                                 .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(palette.ink)
                             Text(L10n.tr("about.update.subtitle"))
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(palette.muted)
                         }
                         Spacer()
-                        Button(L10n.tr("common.download")) {
+                        RSPrimaryButton(title: L10n.tr("common.download"), compact: true) {
                             NSWorkspace.shared.open(update.releaseURL)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)

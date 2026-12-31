@@ -6,6 +6,9 @@ import Translation
 
 struct TranslatorSettingsView: View {
     @ObservedObject var state: AppState
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var palette: RSPalette { RSPalette(colorScheme: colorScheme) }
 
     @State private var packStatus: AppleTranslationPackStatus = .unavailableOS
     @State private var isCheckingPack = false
@@ -26,9 +29,10 @@ struct TranslatorSettingsView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(L10n.tr("translator.title"))
                     .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(palette.ink)
                 Text(L10n.tr("translator.subtitle"))
                     .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.muted)
             }
 
             SettingsSectionGroup(
@@ -106,7 +110,7 @@ struct TranslatorSettingsView: View {
             if state.translatorBackend == .apple {
                 appleSection
             } else {
-                ollamaSection
+                ollamaHintSection
             }
 
             testSection
@@ -207,82 +211,29 @@ struct TranslatorSettingsView: View {
         }
     }
 
-    private var ollamaSection: some View {
+    private var ollamaHintSection: some View {
         SettingsSectionGroup(
-            title: "Ollama / OpenAI-compatible",
-            footer: L10n.tr("translator.ollama.footer")
+            title: L10n.tr("llm.translator.title"),
+            footer: L10n.tr("llm.translator.footer")
         ) {
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Text("Endpoint")
-                        .font(.system(size: 13))
-                        .frame(width: 72, alignment: .leading)
-                    TextField(TranslatorSettings.defaultEndpoint, text: $state.translatorEndpoint)
-                        .textFieldStyle(.roundedBorder)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(state.translatorEndpoint)
                         .font(.system(size: 12, design: .monospaced))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(state.translatorModel)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-
-                Divider().padding(.leading, 14)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 10) {
-                        Text(L10n.tr("translator.ollama.model"))
-                            .font(.system(size: 13))
-                            .frame(width: 72, alignment: .leading)
-                        TextField(TranslatorSettings.defaultModel, text: $state.translatorModel)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12, design: .monospaced))
-                    }
-
-                    HStack(spacing: 6) {
-                        Text(L10n.tr("translator.ollama.presets"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
-                        ForEach(TranslatorSettings.modelPresets, id: \.self) { preset in
-                            Button(preset) {
-                                state.translatorModel = preset
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
-                        }
-                    }
-                    .padding(.leading, 82)
+                Spacer(minLength: 8)
+                RSSecondaryButton(title: L10n.tr("llm.open_settings"), compact: true) {
+                    state.settingsSection = .llm
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-
-                Divider().padding(.leading, 14)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 10) {
-                        Text("API key")
-                            .font(.system(size: 13))
-                            .frame(width: 72, alignment: .leading)
-                        SecureField(L10n.tr("translator.ollama.api_key_placeholder"), text: $state.translatorAPIKey)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12))
-                    }
-                    if TranslatorService.isInsecureRemoteEndpoint(
-                        endpoint: state.translatorEndpoint,
-                        apiKey: state.translatorAPIKey
-                    ) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.orange)
-                            Text(L10n.tr("translator.ollama.insecure_http_warning"))
-                                .font(.system(size: 11))
-                                .foregroundStyle(.orange)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(.leading, 82)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
         }
     }
 
@@ -293,18 +244,14 @@ struct TranslatorSettingsView: View {
                     TextField(L10n.tr("translator.test.placeholder"), text: $testInput)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12.5))
-                    Button {
+                    RSPrimaryButton(
+                        title: L10n.tr("translator.test.button"),
+                        showsProgress: isTesting,
+                        isEnabled: !(isTesting || testInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),
+                        compact: true
+                    ) {
                         runTest()
-                    } label: {
-                        if isTesting {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Text(L10n.tr("translator.test.button"))
-                        }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(isTesting || testInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
 
                 if let testError {
@@ -324,11 +271,15 @@ struct TranslatorSettingsView: View {
                                 .monospacedDigit()
                         }
                     }
-                    .padding(10)
+                    .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(Color.primary.opacity(0.05))
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(palette.surfaceMuted.opacity(palette.isDark ? 0.65 : 0.9))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(palette.border, lineWidth: 1)
                     )
                 }
             }
@@ -386,7 +337,12 @@ private struct ApplePackDownloadButton: View {
     @State private var isPreparing = false
 
     var body: some View {
-        Button {
+        RSPrimaryButton(
+            title: L10n.tr("translator.apple.download_pack"),
+            showsProgress: isPreparing,
+            isEnabled: !isPreparing,
+            compact: true
+        ) {
             isPreparing = true
             onStatusMessage(L10n.tr("translator.apple.requesting", "\(source.code) → \(target.code)"))
             Log.write("translation pack download requested \(source.rawValue)->\(target.rawValue)")
@@ -398,16 +354,7 @@ private struct ApplePackDownloadButton: View {
             } else {
                 configuration?.invalidate()
             }
-        } label: {
-            if isPreparing {
-                ProgressView().controlSize(.mini)
-            } else {
-                Text(L10n.tr("translator.apple.download_pack"))
-            }
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.small)
-        .disabled(isPreparing)
         .translationTask(configuration) { session in
             Log.write("translation pack task started \(source.rawValue)->\(target.rawValue)")
             do {

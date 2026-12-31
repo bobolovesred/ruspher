@@ -41,16 +41,18 @@ extension SettingsRootView {
                         }
                         Spacer()
 
-                        Button(L10n.tr("general.change_model")) { state.settingsSection = .models }
-                            .controlSize(.small)
+                        RSSecondaryButton(title: L10n.tr("general.change_model"), compact: true) {
+                            state.settingsSection = .models
+                        }
 
                         if state.modelReady {
-                            Button(L10n.tr("common.reload")) { onReload() }
-                                .controlSize(.small)
+                            RSSecondaryButton(title: L10n.tr("common.reload"), compact: true) {
+                                onReload()
+                            }
                         } else if !state.modelDownloading && state.activeModel.remoteURL != nil {
-                            Button(L10n.tr("common.download")) { onDownloadModel(state.activeModel) }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
+                            RSPrimaryButton(title: L10n.tr("common.download"), compact: true) {
+                                onDownloadModel(state.activeModel)
+                            }
                         }
                     }
 
@@ -143,7 +145,7 @@ extension SettingsRootView {
                     Divider().padding(.leading, 14)
                     shortcutRow(keys: ["⌃", "⌥", "T"], title: L10n.tr("general.hotkeys.toggle_translate"))
                     Divider().padding(.leading, 14)
-                    shortcutRow(keys: ["⌃", "⌥", "E"], title: L10n.tr("general.hotkeys.command_mode"))
+                    shortcutRow(keys: ["⌥", "/"], title: L10n.tr("general.hotkeys.command_mode"))
                     Divider().padding(.leading, 14)
                     shortcutRow(keys: ["⌃", "⌥", "V"], title: L10n.tr("general.hotkeys.paste_last"))
                     Divider().padding(.leading, 14)
@@ -360,10 +362,9 @@ extension SettingsRootView {
                     }
 
                     HStack(spacing: 10) {
-                        Button(L10n.tr("profiles.add_starters")) {
+                        RSSecondaryButton(title: L10n.tr("profiles.add_starters"), compact: true) {
                             state.addStarterAppProfiles()
                         }
-                        .controlSize(.small)
 
                         Menu(L10n.tr("profiles.add_running")) {
                             let existing = Set(state.appProfiles.map(\.bundleID))
@@ -413,8 +414,10 @@ extension SettingsRootView {
                     Text(state.axTrusted ? L10n.tr("general.permissions.granted") : L10n.tr("general.permissions.missing"))
                         .font(.system(size: 13, weight: .medium))
                     Spacer()
-                    Button(state.axTrusted ? L10n.tr("general.permissions.check") : L10n.tr("general.permissions.open")) { onCheckPermissions() }
-                        .controlSize(.small)
+                    RSSecondaryButton(
+                        title: state.axTrusted ? L10n.tr("general.permissions.check") : L10n.tr("general.permissions.open"),
+                        compact: true
+                    ) { onCheckPermissions() }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)

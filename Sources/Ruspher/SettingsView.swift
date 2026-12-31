@@ -3,7 +3,7 @@ import AppKit
 import UniformTypeIdentifiers
 
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
-    case general, stats, models, translator, dictionary, history, about
+    case general, stats, models, llm, translator, dictionary, history, about
 
     var id: String { rawValue }
 
@@ -12,6 +12,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .general: return L10n.tr("settings.section.general")
         case .stats: return L10n.tr("settings.section.stats")
         case .models: return L10n.tr("settings.section.models")
+        case .llm: return L10n.tr("settings.section.llm")
         case .translator: return L10n.tr("settings.section.translator")
         case .dictionary: return L10n.tr("settings.section.dictionary")
         case .history: return L10n.tr("settings.section.history")
@@ -24,6 +25,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .general: return "slider.horizontal.3"
         case .stats: return "chart.bar.xaxis"
         case .models: return "square.stack.3d.up"
+        case .llm: return "sparkles"
         case .translator: return "translate"
         case .dictionary: return "text.badge.checkmark"
         case .history: return "clock.arrow.circlepath"
@@ -36,6 +38,9 @@ struct SettingsRootView: View {
     @ObservedObject var state: AppState
     @ObservedObject var history: HistoryStore
     @State var dictionaryStatus: String?
+    @Environment(\.colorScheme) private var colorScheme
+
+    var palette: RSPalette { RSPalette(colorScheme: colorScheme) }
 
     var appVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
@@ -58,7 +63,7 @@ struct SettingsRootView: View {
             detail
         }
         .frame(minWidth: 700, idealWidth: 820, minHeight: 500, idealHeight: 600)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(palette.canvas)
     }
 
     // MARK: - Sidebar
@@ -75,10 +80,11 @@ struct SettingsRootView: View {
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Ruspher")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(palette.ink)
                     Text(state.activeModel.name)
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.muted)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -87,23 +93,47 @@ struct SettingsRootView: View {
             .padding(.top, 42)
             .padding(.bottom, 12)
 
-            List(selection: $state.settingsSection) {
-                ForEach(SettingsSection.allCases) { item in
-                    Label(item.title, systemImage: item.icon)
-                        .font(.system(size: 13))
-                        .padding(.vertical, 2)
-                        .tag(item)
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(SettingsSection.allCases) { item in
+                        let selected = state.settingsSection == item
+                        Button {
+                            state.settingsSection = item
+                        } label: {
+                            HStack(spacing: 9) {
+                                Image(systemName: item.icon)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .frame(width: 18)
+                                Text(item.title)
+                                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                                Spacer(minLength: 0)
+                            }
+                            .foregroundStyle(selected ? palette.ink : palette.muted)
+                            .padding(.horizontal, 10)
+                            .frame(height: 36)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(selected ? palette.sidebarActiveBg : Color.clear)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
+                .padding(.horizontal, 10)
             }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
 
             Spacer(minLength: 0)
 
             sidebarStatusFooter
         }
         .frame(width: 214)
-        .background(.thinMaterial)
+        .background(palette.sidebarBg)
+        .overlay(alignment: .trailing) {
+            Rectangle()
+                .fill(palette.border)
+                .frame(width: 1)
+        }
         .ignoresSafeArea(.container, edges: .top)
     }
 
@@ -132,18 +162,18 @@ struct SettingsRootView: View {
                     .frame(width: 7, height: 7)
                 Text(label)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.muted)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(0.04))
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(palette.surfaceMuted.opacity(palette.isDark ? 0.55 : 0.8))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(palette.border, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
@@ -155,23 +185,28 @@ struct SettingsRootView: View {
 
     @ViewBuilder
     private var detail: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                switch state.settingsSection {
-                case .general: general
-                case .stats: StatsDashboardView(state: state, history: history)
-                case .models: modelsSection
-                case .translator: TranslatorSettingsView(state: state)
-                case .dictionary: dictionary
-                case .history: historySection
-                case .about: about
+        ZStack(alignment: .topLeading) {
+            RSAmbientBackground()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    switch state.settingsSection {
+                    case .general: general
+                    case .stats: StatsDashboardView(state: state, history: history)
+                    case .models: modelsSection
+                    case .llm: LLMSettingsView(state: state)
+                    case .translator: TranslatorSettingsView(state: state)
+                    case .dictionary: dictionary
+                    case .history: historySection
+                    case .about: about
+                    }
                 }
+                .padding(.horizontal, 28)
+                .padding(.top, 42)
+                .padding(.bottom, 28)
+                .frame(maxWidth: 680, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 28)
-            .padding(.top, 30)
-            .padding(.bottom, 28)
-            .frame(maxWidth: 680, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .tint(palette.primaryBg)
         }
     }
 
@@ -182,9 +217,10 @@ struct SettingsRootView: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
                 .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(palette.ink)
             Text(subtitle)
                 .font(.system(size: 13))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.muted)
         }
     }
 
@@ -192,10 +228,11 @@ struct SettingsRootView: View {
         HStack {
             Text(name)
                 .font(.system(size: 13))
+                .foregroundStyle(palette.ink)
             Spacer()
             Text(detail)
                 .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.muted)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -207,31 +244,29 @@ struct SettingsSectionGroup<Content: View>: View {
     var footer: String? = nil
     var fillHeight: Bool = false
     @ViewBuilder var content: Content
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var palette: RSPalette { RSPalette(colorScheme: colorScheme) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             if let title {
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.muted)
                     .padding(.leading, 4)
             }
 
-            content
-                .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: fillHeight ? .topLeading : .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(Color(nsColor: .controlBackgroundColor).opacity(0.62))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                )
+            RSCard(padding: 0) {
+                content
+                    .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: fillHeight ? .topLeading : .leading)
+            }
+            .frame(maxHeight: fillHeight ? .infinity : nil, alignment: .topLeading)
 
             if let footer {
                 Text(footer)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.muted)
                     .padding(.leading, 4)
             }
         }
@@ -240,33 +275,32 @@ struct SettingsSectionGroup<Content: View>: View {
 
 struct KeyCap: View {
     let label: String
+    @Environment(\.colorScheme) private var colorScheme
 
     init(_ label: String) {
         self.label = label
     }
 
     var body: some View {
+        let palette = RSPalette(colorScheme: colorScheme)
         Text(label)
             .font(.system(size: 11.5, weight: .medium, design: .rounded))
-            .foregroundStyle(.primary.opacity(0.88))
+            .foregroundStyle(palette.ink.opacity(0.88))
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(
                         LinearGradient(
-                            colors: [
-                                Color(nsColor: .controlBackgroundColor),
-                                Color(nsColor: .controlBackgroundColor).opacity(0.75)
-                            ],
+                            colors: [palette.surfaceElevated, palette.surfaceMuted],
                             startPoint: .top,
                             endPoint: .bottom
                         )
                     )
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(palette.borderStrong, lineWidth: 0.75)
             )
             .shadow(color: .black.opacity(0.10), radius: 1, x: 0, y: 1)
     }

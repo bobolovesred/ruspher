@@ -249,7 +249,7 @@ final class AppState: ObservableObject {
 
     init(
         defaults: UserDefaults = .standard,
-        secretStore: SecretStoring = KeychainStore.shared,
+        secretStore: SecretStoring = FileSecretStore.shared,
         loadInputDevices: Bool = true
     ) {
         self.defaults = defaults
@@ -300,18 +300,28 @@ final class AppState: ObservableObject {
             appProfiles = decoded
         }
 
-        // Migrate any legacy plaintext API key from UserDefaults into Keychain.
+        // Migrate any legacy plaintext API key from UserDefaults into the local secret store.
         if let legacyKey = defaults.string(forKey: Keys.translatorAPIKey), !legacyKey.isEmpty {
             translatorAPIKey = legacyKey
             if secretStore.set(legacyKey, account: Keys.translatorAPIKey) {
                 defaults.removeObject(forKey: Keys.translatorAPIKey)
-                Log.write("migrated translator API key to Keychain")
+                Log.write("migrated translator API key to local secret store")
             }
         } else {
             if defaults.object(forKey: Keys.translatorAPIKey) != nil {
                 defaults.removeObject(forKey: Keys.translatorAPIKey)
             }
-            translatorAPIKey = secretStore.get(account: Keys.translatorAPIKey) ?? ""
+            let storedKey = secretStore.get(account: Keys.translatorAPIKey)
+            if storedKey == nil,
+               secretStore is FileSecretStore,
+               let keychainKey = KeychainStore.shared.get(account: Keys.translatorAPIKey),
+               !keychainKey.isEmpty,
+               secretStore.set(keychainKey, account: Keys.translatorAPIKey) {
+                Log.write("migrated translator API key from Keychain to local secret store")
+                translatorAPIKey = keychainKey
+            } else {
+                translatorAPIKey = storedKey ?? ""
+            }
         }
 
         if loadInputDevices {

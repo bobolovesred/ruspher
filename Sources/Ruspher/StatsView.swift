@@ -194,9 +194,10 @@ private enum AppIconResolver {
 struct StatsDashboardView: View {
     @ObservedObject var state: AppState
     @ObservedObject var history: HistoryStore
+    @Environment(\.colorScheme) private var colorScheme
 
-    // Restrained single accent aligned with Ruspher's default orb palette.
-    private let accent = Color(red: 0.49, green: 0.40, blue: 0.96)
+    private var palette: RSPalette { RSPalette(colorScheme: colorScheme) }
+    private var accent: Color { palette.progressFill }
 
     private static let decimalFormatter: NumberFormatter = {
         let formatter = NumberFormatter()
@@ -210,7 +211,7 @@ struct StatsDashboardView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 18) {
             pageHeader
 
             if stats.totalCount == 0 {
@@ -221,6 +222,7 @@ struct StatsDashboardView: View {
                 bottomGrid
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - Header
@@ -230,9 +232,10 @@ struct StatsDashboardView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(L10n.tr("stats.title"))
                     .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(palette.ink)
                 Text(L10n.tr("stats.subtitle"))
                     .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.muted)
             }
 
             Spacer(minLength: 12)
@@ -243,63 +246,65 @@ struct StatsDashboardView: View {
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(accent)
                     Text(pluralDays(stats.streakDays))
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.primary)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(palette.lavenderInk)
                         .monospacedDigit()
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(accent.opacity(0.10))
-                )
+                .background(Capsule(style: .continuous).fill(palette.lavenderBg))
                 .overlay(
                     Capsule(style: .continuous)
-                        .strokeBorder(accent.opacity(0.22), lineWidth: 0.5)
+                        .strokeBorder(palette.lavenderInk.opacity(0.16), lineWidth: 1)
                 )
             }
         }
     }
 
-    // MARK: - Overview Card (Primary Metric + 4 Even Columns)
+    // MARK: - Overview Card
 
     private var overviewCard: some View {
-        SettingsSectionGroup {
+        RSCard(padding: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
                         Text(L10n.tr("stats.hero.badge"))
                             .font(.system(size: 10.5, weight: .semibold))
-                            .tracking(0.6)
-                            .foregroundStyle(.secondary)
+                            .tracking(0.7)
+                            .foregroundStyle(palette.muted)
 
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(formatDuration(stats.savedSeconds))
-                                .font(.system(size: 34, weight: .semibold))
-                                .tracking(-0.6)
-                                .monospacedDigit()
-
-                            if stats.speedMultiplier >= 1.05 {
-                                Text(L10n.tr("stats.hero.faster", stats.speedMultiplier))
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(accent)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(
-                                        Capsule(style: .continuous)
-                                            .fill(accent.opacity(0.10))
-                                    )
-                            }
-                        }
+                        Text(formatDuration(stats.savedSeconds))
+                            .font(.system(size: 30, weight: .semibold))
+                            .tracking(-0.4)
+                            .foregroundStyle(palette.ink)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                     }
 
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 12)
+
+                    if stats.speedMultiplier >= 1.05 {
+                        Text(L10n.tr("stats.hero.faster", stats.speedMultiplier))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(palette.lavenderInk)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Capsule(style: .continuous).fill(palette.lavenderBg))
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(palette.lavenderInk.opacity(0.16), lineWidth: 1)
+                            )
+                            .fixedSize()
+                    }
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 16)
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
                 .padding(.bottom, 16)
 
-                Divider().opacity(0.7)
+                Rectangle()
+                    .fill(palette.border)
+                    .frame(height: 1)
 
                 HStack(spacing: 0) {
                     metricCell(
@@ -319,9 +324,13 @@ struct StatsDashboardView: View {
                         unit: nil,
                         detail: L10n.pluralDictations(stats.totalCount)
                     )
+                }
 
-                    verticalDivider
+                Rectangle()
+                    .fill(palette.borderSubtle)
+                    .frame(height: 1)
 
+                HStack(spacing: 0) {
                     metricCell(
                         label: L10n.tr("stats.kpi.speed"),
                         value: "\(stats.averageWPM)",
@@ -350,39 +359,41 @@ struct StatsDashboardView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(palette.muted)
                 .lineLimit(1)
 
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(value)
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 19, weight: .semibold))
                     .tracking(-0.3)
+                    .foregroundStyle(palette.ink)
                     .monospacedDigit()
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.75)
                 if let unit {
                     Text(unit)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.muted)
                         .lineLimit(1)
                 }
             }
 
             Text(detail)
-                .font(.system(size: 10.5))
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 11))
+                .foregroundStyle(palette.muted.opacity(0.82))
                 .lineLimit(1)
+                .minimumScaleFactor(0.85)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var verticalDivider: some View {
-        Divider()
-            .frame(height: 46)
-            .opacity(0.6)
+        Rectangle()
+            .fill(palette.borderSubtle)
+            .frame(width: 1, height: 44)
     }
 
     // MARK: - 7-Day Activity Chart
@@ -390,11 +401,10 @@ struct StatsDashboardView: View {
     private var activityCard: some View {
         let weekMax = max(1, stats.lastSevenDays.map(\.words).max() ?? 1)
         let weekTotal = stats.lastSevenDays.reduce(0) { $0 + $1.words }
-        let weekAvg = weekTotal / 7
         let hoveredDay = stats.lastSevenDays.first { $0.id == state.hoveredStatsDayID }
 
         return SettingsSectionGroup(title: L10n.tr("stats.week.title")) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     if let hoveredDay {
                         Text(L10n.tr(
@@ -404,12 +414,12 @@ struct StatsDashboardView: View {
                             L10n.pluralDictations(hoveredDay.count)
                         ))
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(palette.ink)
                         .monospacedDigit()
                     } else {
                         Text(L10n.tr("stats.week.total", formatNumber(weekTotal)))
                             .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.muted)
                             .monospacedDigit()
                     }
 
@@ -418,141 +428,83 @@ struct StatsDashboardView: View {
                     if stats.bestDayWords > 0 {
                         Text(L10n.tr("stats.week.peak", formatNumber(stats.bestDayWords)))
                             .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(palette.muted.opacity(0.82))
                             .monospacedDigit()
                     }
                 }
                 .frame(height: 16)
+                .padding(.horizontal, 6)
 
-                HStack(alignment: .bottom, spacing: 10) {
-                    // Chart canvas
-                    ZStack(alignment: .bottom) {
-                        // Subtle horizontal gridlines aligned with bar area
-                        VStack(spacing: 0) {
-                            Rectangle()
-                                .fill(Color.primary.opacity(0.06))
-                                .frame(height: 0.5)
-                            Spacer()
-                            Rectangle()
-                                .fill(Color.primary.opacity(0.06))
-                                .frame(height: 0.5)
-                            Spacer()
-                            Rectangle()
-                                .fill(Color.primary.opacity(0.14))
-                                .frame(height: 0.75)
-                        }
-                        .padding(.top, 18)
-                        .padding(.bottom, 22)
+                HStack(alignment: .bottom, spacing: 8) {
+                    ForEach(stats.lastSevenDays) { day in
+                        let isHovered = state.hoveredStatsDayID == day.id
+                        let barHeightRatio = day.words > 0
+                            ? max(0.06, Double(day.words) / Double(weekMax))
+                            : 0.0
 
-                        // Average reference line when meaningful
-                        if weekAvg > 0 && weekMax > weekAvg {
-                            let avgRatio = CGFloat(weekAvg) / CGFloat(weekMax)
+                        VStack(spacing: 7) {
+                            Text(day.words > 0 && (isHovered || day.isToday) ? compactNumber(day.words) : "")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(accent)
+                                .monospacedDigit()
+                                .frame(height: 12)
+
                             GeometryReader { geo in
-                                let topInset: CGFloat = 18
-                                let bottomInset: CGFloat = 22
-                                let usableHeight = max(0, geo.size.height - topInset - bottomInset)
-                                let y = topInset + usableHeight * (1 - avgRatio)
-                                Path { path in
-                                    path.move(to: CGPoint(x: 0, y: y))
-                                    path.addLine(to: CGPoint(x: geo.size.width, y: y))
-                                }
-                                .stroke(
-                                    accent.opacity(0.32),
-                                    style: StrokeStyle(lineWidth: 0.8, dash: [3, 4])
-                                )
-                            }
-                            .allowsHitTesting(false)
-                        }
-
-                        HStack(alignment: .bottom, spacing: 8) {
-                            ForEach(stats.lastSevenDays) { day in
-                                let isHovered = state.hoveredStatsDayID == day.id
-                                let barHeightRatio = day.words > 0
-                                    ? max(0.06, Double(day.words) / Double(weekMax))
-                                    : 0.0
-
-                                VStack(spacing: 6) {
-                                    Text(day.words > 0 ? compactNumber(day.words) : "")
-                                        .font(.system(size: 10.5, weight: isHovered || day.isToday ? .semibold : .regular))
-                                        .foregroundStyle(isHovered || day.isToday ? accent : .secondary)
-                                        .monospacedDigit()
-                                        .frame(height: 12)
-
-                                    GeometryReader { geo in
-                                        VStack {
-                                            Spacer(minLength: 0)
-                                            if day.words > 0 {
-                                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                    .fill(barColor(for: day, isHovered: isHovered))
-                                                    .frame(
-                                                        maxWidth: 34,
-                                                        minHeight: 4,
-                                                        maxHeight: max(4, geo.size.height * barHeightRatio)
-                                                    )
-                                                    .frame(maxWidth: .infinity)
-                                            } else {
-                                                Capsule()
-                                                    .fill(Color.primary.opacity(0.10))
-                                                    .frame(width: 14, height: 2)
-                                                    .frame(maxWidth: .infinity)
-                                            }
-                                        }
-                                    }
-                                    .frame(height: 112)
-
-                                    Text(day.label)
-                                        .font(.system(size: 11, weight: day.isToday || isHovered ? .semibold : .regular))
-                                        .foregroundStyle(day.isToday || isHovered ? .primary : .secondary)
-                                        .frame(height: 16)
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 4)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(isHovered ? Color.primary.opacity(0.04) : .clear)
-                                )
-                                .contentShape(Rectangle())
-                                .onHover { hovering in
-                                    withAnimation(.easeOut(duration: 0.14)) {
-                                        state.hoveredStatsDayID = hovering
-                                            ? day.id
-                                            : (state.hoveredStatsDayID == day.id ? nil : state.hoveredStatsDayID)
+                                VStack(spacing: 0) {
+                                    Spacer(minLength: 0)
+                                    if day.words > 0 {
+                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                            .fill(barColor(for: day, isHovered: isHovered))
+                                            .frame(
+                                                maxWidth: 28,
+                                                minHeight: 4,
+                                                maxHeight: max(4, geo.size.height * barHeightRatio)
+                                            )
+                                            .frame(maxWidth: .infinity)
+                                    } else {
+                                        Capsule()
+                                            .fill(palette.borderStrong.opacity(0.55))
+                                            .frame(width: 16, height: 3)
+                                            .frame(maxWidth: .infinity)
                                     }
                                 }
                             }
+                            .frame(height: 110)
+
+                            Text(day.label)
+                                .font(.system(size: 11, weight: day.isToday || isHovered ? .semibold : .regular))
+                                .foregroundStyle(day.isToday || isHovered ? palette.ink : palette.muted)
+                                .frame(height: 16)
+                        }
+                        .padding(.top, 8)
+                        .padding(.bottom, 6)
+                        .frame(maxWidth: .infinity)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(isHovered ? palette.surfaceMuted.opacity(palette.isDark ? 0.55 : 0.85) : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                        .onHover { hovering in
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                state.hoveredStatsDayID = hovering
+                                    ? day.id
+                                    : (state.hoveredStatsDayID == day.id ? nil : state.hoveredStatsDayID)
+                            }
                         }
                     }
-
-                    // Minimal Y-axis ticks on the right
-                    VStack(alignment: .leading) {
-                        Text(compactNumber(weekMax))
-                        Spacer()
-                        Text(compactNumber(max(1, weekMax / 2)))
-                        Spacer()
-                        Text("0")
-                    }
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.tertiary)
-                    .monospacedDigit()
-                    .frame(width: 28, alignment: .leading)
-                    .padding(.top, 14)
-                    .padding(.bottom, 22)
                 }
-                .frame(height: 160)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
         }
     }
 
     private func barColor(for day: DictationStats.DayBucket, isHovered: Bool) -> Color {
-        if isHovered {
+        if isHovered || day.isToday {
             return accent
         }
-        if day.isToday {
-            return accent.opacity(0.92)
-        }
-        return Color.primary.opacity(0.18)
+        return palette.isDark ? Color.white.opacity(0.16) : Color(hex: 0xD8DAE3)
     }
 
     // MARK: - Bottom Grid (Equal-Height Cards)
@@ -573,62 +525,61 @@ struct StatsDashboardView: View {
         let totalWords = max(1, stats.totalWords)
 
         return SettingsSectionGroup(title: L10n.tr("stats.apps.title"), fillHeight: true) {
-            VStack(spacing: 0) {
+            VStack(spacing: 2) {
                 ForEach(Array(stats.topApps.enumerated()), id: \.element.id) { index, app in
                     let pct = Int((Double(app.words) / Double(totalWords) * 100.0).rounded())
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 9) {
                             if let icon = AppIconResolver.icon(for: app.name) {
                                 Image(nsImage: icon)
                                     .resizable()
                                     .interpolation(.high)
-                                    .frame(width: 16, height: 16)
-                                    .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                                    .frame(width: 18, height: 18)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                             } else {
                                 Image(systemName: "app")
                                     .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 16, height: 16)
+                                    .foregroundStyle(palette.muted)
+                                    .frame(width: 18, height: 18)
                             }
 
                             Text(app.name)
-                                .font(.system(size: 12.5, weight: index == 0 ? .medium : .regular))
+                                .font(.system(size: 12.5, weight: index == 0 ? .semibold : .regular))
+                                .foregroundStyle(palette.ink)
                                 .lineLimit(1)
 
                             Spacer(minLength: 6)
 
                             Text("\(pct)%")
                                 .font(.system(size: 11))
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(palette.muted)
                                 .monospacedDigit()
+                                .frame(minWidth: 34, alignment: .trailing)
 
                             Text(L10n.tr("stats.apps.words_short", formatNumber(app.words)))
                                 .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(palette.ink.opacity(0.86))
                                 .monospacedDigit()
-                                .frame(minWidth: 50, alignment: .trailing)
+                                .frame(minWidth: 54, alignment: .trailing)
                         }
 
                         GeometryReader { geo in
                             ZStack(alignment: .leading) {
                                 Capsule()
-                                    .fill(Color.primary.opacity(0.06))
+                                    .fill(palette.surfaceMuted.opacity(palette.isDark ? 0.75 : 1))
                                 Capsule()
-                                    .fill(index == 0 ? accent : Color.primary.opacity(0.24))
+                                    .fill(index == 0 ? accent : accent.opacity(0.42))
                                     .frame(width: max(4, geo.size.width * app.share))
                             }
                         }
-                        .frame(height: 3)
+                        .frame(height: 4)
                     }
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-
-                    if index < stats.topApps.count - 1 {
-                        Divider().padding(.leading, 38).opacity(0.6)
-                    }
                 }
             }
+            .padding(.vertical, 4)
             .frame(maxHeight: .infinity, alignment: .top)
         }
     }
@@ -637,6 +588,7 @@ struct StatsDashboardView: View {
         SettingsSectionGroup(title: L10n.tr("stats.records.title"), fillHeight: true) {
             VStack(spacing: 0) {
                 recordRow(
+                    icon: "text.alignleft",
                     title: L10n.tr("stats.records.longest"),
                     value: L10n.tr(
                         "stats.records.longest_value",
@@ -644,18 +596,21 @@ struct StatsDashboardView: View {
                         formatDuration(stats.longestDictationSeconds)
                     )
                 )
-                Divider().padding(.leading, 14).opacity(0.6)
+                subtleDivider
                 recordRow(
+                    icon: "calendar",
                     title: L10n.tr("stats.records.best_day"),
                     value: L10n.tr("stats.records.best_day_value", formatNumber(stats.bestDayWords))
                 )
-                Divider().padding(.leading, 14).opacity(0.6)
+                subtleDivider
                 recordRow(
+                    icon: "clock",
                     title: L10n.tr("stats.records.total_time"),
                     value: formatDuration(stats.totalDurationSeconds)
                 )
-                Divider().padding(.leading, 14).opacity(0.6)
+                subtleDivider
                 recordRow(
+                    icon: "waveform",
                     title: L10n.tr("stats.hero.dictations"),
                     value: formatNumber(stats.totalCount)
                 )
@@ -664,41 +619,64 @@ struct StatsDashboardView: View {
         }
     }
 
-    private func recordRow(title: String, value: String) -> some View {
-        HStack(spacing: 12) {
+    private var subtleDivider: some View {
+        Rectangle()
+            .fill(palette.borderSubtle)
+            .frame(height: 1)
+            .padding(.leading, 50)
+    }
+
+    private func recordRow(icon: String, title: String, value: String) -> some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(palette.surfaceMuted.opacity(palette.isDark ? 0.7 : 1))
+                    .frame(width: 26, height: 26)
+                Image(systemName: icon)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(palette.muted)
+            }
             Text(title)
                 .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.muted)
+                .lineLimit(1)
             Spacer(minLength: 8)
             Text(value)
                 .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(.primary)
+                .foregroundStyle(palette.ink)
                 .monospacedDigit()
                 .lineLimit(1)
+                .minimumScaleFactor(0.85)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 11)
     }
 
     // MARK: - Empty State
 
     private var emptyState: some View {
         SettingsSectionGroup {
-            VStack(spacing: 8) {
-                Image(systemName: "chart.bar.xaxis")
-                    .font(.system(size: 26, weight: .regular))
-                    .foregroundStyle(.tertiary)
-                    .padding(.bottom, 2)
+            VStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(palette.lavenderBg)
+                        .frame(width: 46, height: 46)
+                    Image(systemName: "chart.bar.xaxis")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(accent)
+                }
+                .padding(.bottom, 2)
                 Text(L10n.tr("stats.empty.title"))
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(palette.ink)
                 Text(L10n.tr("stats.empty.subtitle"))
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(palette.muted)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 320)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 52)
+            .padding(.vertical, 46)
             .padding(.horizontal, 20)
         }
     }

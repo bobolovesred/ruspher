@@ -225,9 +225,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let commandItem = NSMenuItem(
             title: L10n.tr("menu.command_mode"),
             action: #selector(toggleCommandMode),
-            keyEquivalent: "e"
+            keyEquivalent: "/"
         )
-        commandItem.keyEquivalentModifierMask = [.control, .option]
+        commandItem.keyEquivalentModifierMask = [.option]
         commandItem.image = menuSymbol("wand.and.stars")
         commandItem.target = self
         menu.addItem(commandItem)
@@ -423,7 +423,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.toggleTranslateDictation()
         }
         globalHotkey.setHandler(id: GlobalHotkey.commandModeID) { [weak self] in
-            Log.write("global hotkey ⌃⌥E")
+            Log.write("global hotkey ⌥/")
             self?.toggleCommandMode()
         }
         globalHotkey.setHandler(id: GlobalHotkey.scratchpadID) { [weak self] in

@@ -12,15 +12,19 @@ extension SettingsRootView {
             if let error = state.lastError {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(palette.danger)
                     Text(error)
                         .font(.system(size: 12.5))
-                        .foregroundStyle(.red)
+                        .foregroundStyle(palette.danger)
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 9)
+                .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.red.opacity(0.08)))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(palette.dangerBg))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(palette.danger.opacity(0.22), lineWidth: 1)
+                )
             }
 
             SettingsSectionGroup(title: L10n.tr("models.available")) {
@@ -47,16 +51,15 @@ extension SettingsRootView {
                             TextField(L10n.tr("models.custom.name_placeholder"), text: $state.customModelName)
                                 .textFieldStyle(.roundedBorder)
 
-                            Button(L10n.tr("common.download")) {
+                            RSPrimaryButton(
+                                title: L10n.tr("common.download"),
+                                isEnabled: !(state.customModelURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                    || state.modelDownloading
+                                    || state.modelLoading),
+                                compact: true
+                            ) {
                                 onAddCustomModel(state.customModelName, state.customModelURL)
                             }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .disabled(
-                                state.customModelURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                || state.modelDownloading
-                                || state.modelLoading
-                            )
                         }
                     }
                     .padding(.horizontal, 14)
@@ -65,11 +68,13 @@ extension SettingsRootView {
                     Divider().padding(.leading, 14)
 
                     HStack(spacing: 10) {
-                        Button(L10n.tr("models.custom.import_local")) {
+                        RSSecondaryButton(
+                            title: L10n.tr("models.custom.import_local"),
+                            isEnabled: !(state.modelLoading || state.modelDownloading),
+                            compact: true
+                        ) {
                             onImportLocalModel()
                         }
-                        .controlSize(.small)
-                        .disabled(state.modelLoading || state.modelDownloading)
 
                         Spacer()
 
@@ -170,18 +175,21 @@ extension SettingsRootView {
             } else if isPresent {
                 HStack(spacing: 8) {
                     if isActive {
-                        Button(isLoadingThis ? L10n.tr("common.loading") : L10n.tr("common.reload")) {
+                        RSSecondaryButton(
+                            title: isLoadingThis ? L10n.tr("common.loading") : L10n.tr("common.reload"),
+                            isEnabled: !(state.modelLoading || state.modelDownloading),
+                            compact: true
+                        ) {
                             onSelectModel(preset)
                         }
-                        .controlSize(.small)
-                        .disabled(state.modelLoading || state.modelDownloading)
                     } else {
-                        Button(L10n.tr("models.select")) {
+                        RSPrimaryButton(
+                            title: L10n.tr("models.select"),
+                            isEnabled: !(state.modelLoading || state.modelDownloading),
+                            compact: true
+                        ) {
                             onSelectModel(preset)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .disabled(state.modelLoading || state.modelDownloading)
                     }
 
                     if !isActive || !state.modelReady {
@@ -200,11 +208,13 @@ extension SettingsRootView {
             } else {
                 HStack(spacing: 8) {
                     if preset.remoteURL != nil {
-                        Button(L10n.tr("common.download")) {
+                        RSSecondaryButton(
+                            title: L10n.tr("common.download"),
+                            isEnabled: !(state.modelDownloading || state.modelLoading),
+                            compact: true
+                        ) {
                             onDownloadModel(preset)
                         }
-                        .controlSize(.small)
-                        .disabled(state.modelDownloading || state.modelLoading)
                     }
                     if preset.isCustom {
                         Button {

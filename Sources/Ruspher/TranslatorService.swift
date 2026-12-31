@@ -73,12 +73,18 @@ struct TranslatorSettings: Equatable {
     }
 
     static let defaultEndpoint = "http://localhost:11434/v1/chat/completions"
+    static let openRouterEndpoint = "https://openrouter.ai/api/v1/chat/completions"
     static let defaultModel = "translategemma:4b"
+    static let openRouterDefaultModel = "openrouter/auto"
     static let modelPresets = [
         "translategemma:4b",
         "translategemma:12b",
         "gemma4:e4b",
         "Hy-MT2-1.8B"
+    ]
+    static let openRouterModelPresets = [
+        "openrouter/auto",
+        "openai/gpt-4o-mini"
     ]
 }
 
@@ -356,7 +362,7 @@ enum TranslatorService {
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 30
+        request.timeoutInterval = 120
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let key = settings.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if !key.isEmpty {

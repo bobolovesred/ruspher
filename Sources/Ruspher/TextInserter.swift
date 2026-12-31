@@ -182,6 +182,28 @@ enum TextInserter {
             let isTerminal = isTerminalApp(bundleID: frontApp.bundleID)
             let effectiveAutoSpace = isTerminal ? false : autoSpace
             let effectiveSmartCase = isTerminal ? false : smartCase
+            // Accessibility calls into our own process are dispatched directly on the
+            // caller thread by AppKit and mutate NSTextView synchronously. Doing that
+            // from insertQueue (a background queue) trips AppKit's main-queue assertions
+            // and crashes with SIGTRAP. Keep self-targeted insertion on the main thread.
+            if frontApp.pid == ProcessInfo.processInfo.processIdentifier {
+                let axOutcome = insertViaAccessibility(
+                    text,
+                    frontApp: frontApp,
+                    autoSpace: effectiveAutoSpace,
+                    smartCase: effectiveSmartCase,
+                    protectedTerms: protectedTerms
+                )
+                finalizeInsertAsync(
+                    axOutcome: axOutcome,
+                    frontPID: frontApp.pid,
+                    autoSpace: effectiveAutoSpace,
+                    smartCase: effectiveSmartCase,
+                    protectedTerms: protectedTerms,
+                    completion: completion
+                )
+                return
+            }
             insertQueue.async {
                 let axOutcome = insertViaAccessibility(
                     text,

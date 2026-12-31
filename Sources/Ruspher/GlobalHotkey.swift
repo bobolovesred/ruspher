@@ -59,8 +59,8 @@ final class GlobalHotkey {
         ))
         register(Binding(
             id: Self.commandModeID,
-            keyCode: UInt32(kVK_ANSI_E),
-            modifiers: UInt32(controlKey | optionKey)
+            keyCode: UInt32(kVK_ANSI_Slash),
+            modifiers: UInt32(optionKey)
         ))
         register(Binding(
             id: Self.scratchpadID,
