@@ -1,5 +1,51 @@
 import SwiftUI
 import AppKit
+import Foundation
+
+/// Pure filtering for the Settings → History search field.
+enum HistoryFilter {
+    static func apply(entries: [HistoryEntry], query: String) -> [HistoryEntry] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return entries }
+        return entries.filter { entry in
+            entry.text.localizedCaseInsensitiveContains(trimmed)
+                || entry.appName.localizedCaseInsensitiveContains(trimmed)
+                || (entry.originalText?.localizedCaseInsensitiveContains(trimmed) ?? false)
+                || (entry.translationPair?.localizedCaseInsensitiveContains(trimmed) ?? false)
+        }
+    }
+}
+
+/// Formats history timestamps using the in-app language rather than the system
+/// locale (`Text(date, style: .relative)` ignores `L10n.locale`).
+enum HistoryDateFormatting {
+    private static let lock = NSLock()
+    private static var formatters: [String: RelativeDateTimeFormatter] = [:]
+
+    static func relativeString(
+        for date: Date,
+        relativeTo now: Date = Date(),
+        locale: Locale = L10n.locale
+    ) -> String {
+        let formatter = cachedFormatter(for: locale)
+        return formatter.localizedString(for: date, relativeTo: now)
+    }
+
+    private static func cachedFormatter(for locale: Locale) -> RelativeDateTimeFormatter {
+        let key = locale.identifier
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached = formatters[key] {
+            return cached
+        }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = locale
+        formatter.unitsStyle = .abbreviated
+        formatter.dateTimeStyle = .numeric
+        formatters[key] = formatter
+        return formatter
+    }
+}
 
 extension SettingsRootView {
     var historySection: some View {
@@ -9,7 +55,7 @@ extension SettingsRootView {
                 Spacer()
                 if !history.entries.isEmpty {
                     RSSecondaryButton(title: L10n.tr("history.clear_all"), isDestructive: true, compact: true) {
-                        history.clear()
+                        confirmClearHistory()
                     }
                 }
             }
@@ -27,9 +73,10 @@ extension SettingsRootView {
                         state.settingsQuery = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(palette.muted.opacity(0.7))
+                            .foregroundStyle(palette.muted)
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel(L10n.tr("scratchpad.clear"))
                 }
             }
             .padding(.horizontal, 12)
@@ -47,7 +94,7 @@ extension SettingsRootView {
                 VStack(spacing: 8) {
                     Image(systemName: history.entries.isEmpty ? "waveform" : "magnifyingglass")
                         .font(.system(size: 24))
-                        .foregroundStyle(palette.muted.opacity(0.6))
+                        .foregroundStyle(palette.muted.opacity(0.75))
                     Text(history.entries.isEmpty ? L10n.tr("history.empty") : L10n.tr("history.no_results"))
                         .font(.callout)
                         .foregroundStyle(palette.muted)
@@ -62,11 +109,32 @@ extension SettingsRootView {
                 }
             }
         }
+        .onAppear {
+            if !state.settingsQuery.isEmpty { state.settingsQuery = "" }
+        }
+        .onDisappear {
+            if !state.settingsQuery.isEmpty { state.settingsQuery = "" }
+        }
     }
 
     private var filteredHistory: [HistoryEntry] {
-        guard !state.settingsQuery.isEmpty else { return history.entries }
-        return history.entries.filter { $0.text.localizedCaseInsensitiveContains(state.settingsQuery) }
+        HistoryFilter.apply(entries: history.entries, query: state.settingsQuery)
+    }
+
+    private func confirmClearHistory() {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L10n.tr("history.clear_all")
+        alert.informativeText = L10n.tr(
+            "history.subtitle",
+            L10n.pluralDictations(history.entries.count)
+        )
+        alert.addButton(withTitle: L10n.tr("history.clear_all"))
+        alert.addButton(withTitle: L10n.tr("common.cancel"))
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            history.clear()
+        }
     }
 
     private func historyRow(_ entry: HistoryEntry) -> some View {
@@ -101,7 +169,7 @@ extension SettingsRootView {
                     Text(entry.appName)
                         .fontWeight(.medium)
                     Text("·")
-                    Text(entry.date, style: .relative)
+                    Text(HistoryDateFormatting.relativeString(for: entry.date))
                     Text("·")
                     Text(L10n.tr("history.duration_sec", entry.duration))
                         .monospacedDigit()
@@ -131,6 +199,7 @@ extension SettingsRootView {
                 }
                 .buttonStyle(.plain)
                 .help(L10n.tr("common.copy"))
+                .accessibilityLabel(L10n.tr("common.copy"))
 
                 Button {
                     history.delete(entry.id)
@@ -145,6 +214,7 @@ extension SettingsRootView {
                 }
                 .buttonStyle(.plain)
                 .help(L10n.tr("common.delete"))
+                .accessibilityLabel(L10n.tr("common.delete"))
             }
         }
         .padding(.horizontal, 16)
