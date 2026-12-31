@@ -30,7 +30,7 @@ extension SettingsRootView {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
                         Circle()
-                            .fill(state.modelReady ? Color.green : (state.modelDownloading ? Color.blue : Color.orange))
+                            .fill(state.modelReady ? Color.green : ((state.modelDownloading || state.modelLoading) ? Color.blue : Color.orange))
                             .frame(width: 8, height: 8)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(state.activeModel.name) · \(state.statusText)")
@@ -45,14 +45,19 @@ extension SettingsRootView {
                             state.settingsSection = .models
                         }
 
-                        if state.modelReady {
+                        if state.modelLoading {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else if state.modelReady || ModelManager.shared.isPresent(state.activeModel) {
                             RSSecondaryButton(title: L10n.tr("common.reload"), compact: true) {
                                 onReload()
                             }
+                            .disabled(state.modelDownloading)
                         } else if !state.modelDownloading && state.activeModel.remoteURL != nil {
                             RSPrimaryButton(title: L10n.tr("common.download"), compact: true) {
                                 onDownloadModel(state.activeModel)
                             }
+                            .disabled(state.modelDownloading)
                         }
                     }
 
@@ -67,7 +72,7 @@ extension SettingsRootView {
                         .padding(.top, 2)
                     }
 
-                    if let error = state.lastError {
+                    if let error = state.lastError, !isLaunchAtLoginError(error) {
                         Text(error)
                             .font(.caption)
                             .foregroundStyle(.red)
@@ -111,6 +116,7 @@ extension SettingsRootView {
                     }
                     .buttonStyle(.borderless)
                     .help(L10n.tr("general.mic.refresh"))
+                    .accessibilityLabel(L10n.tr("general.mic.refresh"))
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -176,6 +182,15 @@ extension SettingsRootView {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
+
+                    if let error = state.lastError, isLaunchAtLoginError(error) {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 10)
+                    }
 
                     Divider().padding(.leading, 14)
 
@@ -323,6 +338,7 @@ extension SettingsRootView {
                                     }
                                     .buttonStyle(.borderless)
                                     .help(L10n.tr("profiles.delete"))
+                                    .accessibilityLabel(L10n.tr("profiles.delete"))
                                 }
 
                                 HStack(spacing: 12) {
@@ -422,6 +438,19 @@ extension SettingsRootView {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
             }
+        }
+        .onChange(of: state.launchAtLogin) { _, _ in
+            clearLaunchAtLoginErrorIfNeeded()
+        }
+    }
+
+    private func isLaunchAtLoginError(_ message: String) -> Bool {
+        message == L10n.tr("general.behavior.launch_error")
+    }
+
+    private func clearLaunchAtLoginErrorIfNeeded() {
+        if let error = state.lastError, isLaunchAtLoginError(error) {
+            state.lastError = nil
         }
     }
 

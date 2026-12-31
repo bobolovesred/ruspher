@@ -236,6 +236,8 @@
 "llm.title" = "LLM";
 "llm.subtitle" = "OpenAI-совместимый сервер (Ollama / LM Studio / OpenRouter) для умной очистки, режима команды и перевода.";
 "llm.server.title" = "Сервер";
+"llm.endpoint" = "Эндпоинт";
+"llm.api_key" = "API-ключ";
 "llm.footer" = "Используется для умной очистки текста, режима команды (⌥/) и перевода через Ollama/OpenRouter. Подходят TranslateGemma, Gemma 4, Tencent Hy-MT2, а также любые модели OpenRouter. Аудио никуда не отправляется — отправляется только текст.";
 "llm.model" = "Модель";
 "llm.presets" = "Пресеты:";
@@ -245,8 +247,9 @@
 "llm.translator.footer" = "Endpoint, модель и API-ключ для перевода через Ollama задаются в разделе LLM.";
 "llm.open_settings" = "Открыть раздел LLM";
 "llm.models.title" = "Модели сервера";
-"llm.models.footer" = "Список загружается автоматически с /models. Ключ OpenRouter (sk-or-…) сам переключает endpoint на OpenRouter.";
+"llm.models.footer" = "Список загружается с /models, если настроен сервер, отличный от стандартного Ollama, или API-ключ. Нажмите «Обновить», чтобы запросить вручную. Ключ OpenRouter (sk-or-…) сам переключает endpoint на OpenRouter.";
 "llm.models.search_placeholder" = "Поиск модели по названию или ID…";
+"llm.models.loading" = "Загрузка моделей…";
 "llm.models.refresh" = "Обновить";
 "llm.models.empty" = "Модели не найдены";
 "llm.models.count" = "Показано моделей: %d";

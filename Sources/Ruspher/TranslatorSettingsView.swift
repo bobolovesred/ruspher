@@ -17,7 +17,23 @@ struct TranslatorSettingsView: View {
     @State private var testOutput = ""
     @State private var testError: String?
     @State private var testDurationMs: Int?
+    @State private var testPairLabel: String?
     @State private var isTesting = false
+    @State private var testTask: Task<Void, Never>?
+    @State private var testGeneration = 0
+    @State private var packCheckGeneration = 0
+
+    private var testSettingsSignature: String {
+        let settings = state.translatorSettings
+        return [
+            settings.backend.rawValue,
+            settings.source.rawValue,
+            settings.target.rawValue,
+            settings.endpoint,
+            settings.model,
+            settings.apiKey
+        ].joined(separator: "|")
+    }
 
     private var translateComboLabel: String {
         let mod = state.settings.triggerKey == .rightShift ? "⌥" : "⇧"
@@ -76,6 +92,7 @@ struct TranslatorSettingsView: View {
                         }
                         .buttonStyle(.borderless)
                         .help(L10n.tr("translator.swap"))
+                        .accessibilityLabel(L10n.tr("translator.swap"))
 
                         Picker("", selection: $state.settings.translatorTargetLang) {
                             ForEach(TranslationLanguage.allCases) { lang in
@@ -118,6 +135,14 @@ struct TranslatorSettingsView: View {
         .task(id: "\(state.settings.translatorSourceLang.rawValue)-\(state.settings.translatorTargetLang.rawValue)-\(state.settings.translatorBackend.rawValue)") {
             downloadMessage = nil
             await refreshPackStatus()
+        }
+        .onChange(of: testSettingsSignature) { _, _ in
+            resetTestState()
+        }
+        .onDisappear {
+            cancelTest()
+            packCheckGeneration += 1
+            isCheckingPack = false
         }
     }
 
@@ -170,6 +195,7 @@ struct TranslatorSettingsView: View {
                                     Task { await refreshPackStatus() }
                                 }
                             )
+                            .id("\(state.settings.translatorSourceLang.rawValue)-\(state.settings.translatorTargetLang.rawValue)")
                         }
                         #endif
                         Button(L10n.tr("translator.apple.open_settings")) {
@@ -185,6 +211,7 @@ struct TranslatorSettingsView: View {
                         }
                         .buttonStyle(.borderless)
                         .help(L10n.tr("translator.apple.recheck"))
+                        .accessibilityLabel(L10n.tr("translator.apple.recheck"))
                     }
                 }
 
@@ -265,7 +292,7 @@ struct TranslatorSettingsView: View {
                             .font(.system(size: 13, weight: .medium))
                             .textSelection(.enabled)
                         if let ms = testDurationMs {
-                            Text(L10n.tr("translator.test.ms", state.translatorSettings.pairLabel, ms))
+                            Text(L10n.tr("translator.test.ms", testPairLabel ?? state.translatorSettings.pairLabel, ms))
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
@@ -288,40 +315,82 @@ struct TranslatorSettingsView: View {
     }
 
     private func refreshPackStatus() async {
-        guard state.settings.translatorBackend == .apple else { return }
+        packCheckGeneration += 1
+        let generation = packCheckGeneration
+        guard state.settings.translatorBackend == .apple else {
+            isCheckingPack = false
+            return
+        }
+        let source = state.settings.translatorSourceLang
+        let target = state.settings.translatorTargetLang
         isCheckingPack = true
-        packStatus = await TranslatorService.checkApplePackStatus(
-            from: state.settings.translatorSourceLang,
-            to: state.settings.translatorTargetLang
-        )
+        let status = await TranslatorService.checkApplePackStatus(from: source, to: target)
+        guard !Task.isCancelled, generation == packCheckGeneration else { return }
+        guard state.settings.translatorBackend == .apple,
+              state.settings.translatorSourceLang == source,
+              state.settings.translatorTargetLang == target else {
+            isCheckingPack = false
+            return
+        }
+        packStatus = status
         isCheckingPack = false
     }
 
     private func runTest() {
+        testTask?.cancel()
+        testGeneration += 1
+        let generation = testGeneration
         testError = nil
         testOutput = ""
         testDurationMs = nil
         isTesting = true
         let settings = state.translatorSettings
+        let pairLabel = settings.pairLabel
         let phrase = testInput
         let started = CFAbsoluteTimeGetCurrent()
+        testPairLabel = pairLabel
 
-        Task {
+        testTask = Task {
             do {
                 let result = try await TranslatorService.translate(phrase, settings: settings)
+                guard !Task.isCancelled, generation == testGeneration else { return }
                 let elapsed = Int(((CFAbsoluteTimeGetCurrent() - started) * 1000).rounded())
                 await MainActor.run {
+                    guard !Task.isCancelled, generation == testGeneration else { return }
                     testOutput = result
                     testDurationMs = elapsed
+                    testPairLabel = pairLabel
                     isTesting = false
+                    testTask = nil
                 }
             } catch {
+                guard !Task.isCancelled, generation == testGeneration else { return }
                 await MainActor.run {
+                    guard !Task.isCancelled, generation == testGeneration else { return }
                     testError = error.localizedDescription
                     isTesting = false
+                    testTask = nil
                 }
             }
         }
+    }
+
+    private func resetTestState() {
+        testTask?.cancel()
+        testTask = nil
+        testGeneration += 1
+        isTesting = false
+        testOutput = ""
+        testError = nil
+        testDurationMs = nil
+        testPairLabel = nil
+    }
+
+    private func cancelTest() {
+        testTask?.cancel()
+        testTask = nil
+        testGeneration += 1
+        isTesting = false
     }
 }
 
@@ -346,28 +415,28 @@ private struct ApplePackDownloadButton: View {
             isPreparing = true
             onStatusMessage(L10n.tr("translator.apple.requesting", "\(source.code) → \(target.code)"))
             Log.write("translation pack download requested \(source.rawValue)->\(target.rawValue)")
-            if configuration == nil {
-                configuration = TranslationSession.Configuration(
-                    source: source.localeLanguage,
-                    target: target.localeLanguage
-                )
-            } else {
-                configuration?.invalidate()
-            }
+            configuration = TranslationSession.Configuration(
+                source: source.localeLanguage,
+                target: target.localeLanguage
+            )
         }
         .translationTask(configuration) { session in
             Log.write("translation pack task started \(source.rawValue)->\(target.rawValue)")
             do {
                 try await session.prepareTranslation()
+                guard !Task.isCancelled else { return }
                 Log.write("translation pack prepared \(source.rawValue)->\(target.rawValue)")
                 await MainActor.run {
+                    guard !Task.isCancelled else { return }
                     isPreparing = false
                     onStatusMessage(L10n.tr("translator.apple.pack_ready", "\(source.code) → \(target.code)"))
                     onCompleted()
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 Log.write("translation pack prepare failed: \(error.localizedDescription)")
                 await MainActor.run {
+                    guard !Task.isCancelled else { return }
                     isPreparing = false
                     onStatusMessage(L10n.tr("translator.apple.pack_failed", error.localizedDescription))
                     onCompleted()
